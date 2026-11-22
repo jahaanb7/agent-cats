@@ -16,12 +16,14 @@ let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 guard let book = SpriteBook(url: root.appendingPathComponent("Art/cats.json")) else { fatalError("missing sprites") }
 
 struct Line: Decodable { let caption: String; let start: Double; let end: Double }
-struct Timeline: Decodable { let lines: [Line]; let duration: Double }
+struct Timeline: Decodable { let lines: [Line]; let duration: Double; let hook: String? }
 let timeline = try! JSONDecoder().decode(Timeline.self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
 let L = timeline.lines
 precondition(L.count == 8, "the storyboard expects 8 voiceover lines")
 func S(_ i: Int) -> Double { i < L.count ? L[i].start : timeline.duration }
 func E(_ i: Int) -> Double { L[i].end }
+/// "classic": pixel caption + red timer. "news": breaking-news headline + ticker. "pov": POV headline + timer.
+let hook = timeline.hook ?? "classic"
 
 // MARK: palette and helpers
 
@@ -412,6 +414,97 @@ func glitch(_ rep: NSBitmapImageRep, amount: Double, seed: Int) {
     }
 }
 
+
+// MARK: kinetic headline (news / pov hooks)
+
+let headFont = NSFont.systemFont(ofSize: 96, weight: .black)
+let hotWords: Set<String> = ["NEW", "APP", "CLAUDE", "CATS!?", "POV:", "5", "WAITING", "YOU"]
+var headCache: [String: NSImage] = [:]
+func headWord(_ w: String, color: NSColor) -> NSImage {
+    let key = "\(w)|\(color)"
+    if let img = headCache[key] { return img }
+    let fill = NSAttributedString(string: w, attributes: [.font: headFont, .foregroundColor: color, .kern: -1])
+    let stroke = NSAttributedString(string: w, attributes: [.font: headFont, .foregroundColor: NSColor.clear, .kern: -1,
+                                                            .strokeColor: NSColor.black, .strokeWidth: 16])
+    let sz = fill.size()
+    let img = NSImage(size: NSSize(width: ceil(sz.width) + 24, height: ceil(sz.height) + 24), flipped: true) { _ in
+        let sh = NSShadow(); sh.shadowColor = NSColor.black.withAlphaComponent(0.85); sh.shadowOffset = NSSize(width: 0, height: -9); sh.shadowBlurRadius = 0
+        NSGraphicsContext.saveGraphicsState(); sh.set(); stroke.draw(at: NSPoint(x: 12, y: 12)); NSGraphicsContext.restoreGraphicsState()
+        fill.draw(at: NSPoint(x: 12, y: 12))
+        return true
+    }
+    headCache[key] = img
+    return img
+}
+
+/// Line 0 as huge stacked words that slam in as they're spoken; the key words are orange / gold.
+func headline(t: Double, top: CGFloat) {
+    let line = L[0]
+    let out = progress(t, S(1) - 0.28, S(1) - 0.04)   // gone before the next caption appears
+    guard t >= line.start - 0.05, out < 1 else { return }
+    let words = line.caption.uppercased().split(separator: " ").map(String.init)
+    let total = Double(words.reduce(0) { $0 + $1.count + 2 })
+    var starts: [Double] = []; var acc = 0.0
+    for w in words { starts.append(line.start + (line.end - line.start - 0.1) * acc / total); acc += Double(w.count + 2) }
+    func color(_ w: String) -> NSColor { w.hasPrefix("CATS") ? gold : hotWords.contains(w) ? orange : NSColor.white }
+    let space: CGFloat = 4
+    var rows: [[Int]] = [[]]; var rowW: CGFloat = 0
+    for (k, w) in words.enumerated() {
+        let ww = headWord(w, color: color(w)).size.width
+        if rowW > 0 && rowW + space + ww > 1000 { rows.append([]); rowW = 0 }
+        rows[rows.count - 1].append(k); rowW += (rowW > 0 ? space : 0) + ww
+    }
+    let lineH: CGFloat = 112
+    for (r, row) in rows.enumerated() {
+        let imgs = row.map { headWord(words[$0], color: color(words[$0])) }
+        var x = (W - (imgs.reduce(0) { $0 + $1.size.width } + space * CGFloat(row.count - 1))) / 2
+        let y = top + CGFloat(r) * lineH
+        for (j, k) in row.enumerated() {
+            let img = imgs[j]
+            let p = progress(t, starts[k], starts[k] + 0.14)
+            if p > 0 {
+                let big = words[k].hasPrefix("CATS")
+                // Slam: lands from 1.8x, overshoots, settles. The payoff word keeps pulsing.
+                var sc = CGFloat(1 + 0.8 * pow(1 - easeOut(p), 2)) * CGFloat(1 - easeInOut(out))
+                if big && p >= 1 { sc *= 1 + 0.06 * CGFloat(abs(sin((t - starts[k]) * 9))) }
+                let rot: CGFloat = big ? CGFloat(-4 * (1 - p)) - 2 : 0
+                withTransform(scale: sc, around: CGPoint(x: x + img.size.width / 2, y: y + img.size.height / 2), rotate: rot) {
+                    draw(img, NSRect(x: x, y: y, width: img.size.width, height: img.size.height), alpha: CGFloat(min(1, p * 3)))
+                }
+                if big { sparkles(CGPoint(x: x + img.size.width / 2, y: y + img.size.height / 2), age: t - starts[k] - 0.1, spread: 260, seed: 33) }
+                cue(big ? "thud" : "click", at: starts[k], t, gain: big ? 0.7 : 0.25)
+            }
+            x += img.size.width + space
+        }
+    }
+}
+
+/// The breaking-news chrome: a flashing red banner up top and a scrolling ticker at the bottom.
+func newsChrome(t: Double, f: Int) {
+    let out = progress(t, S(1) + 0.15, S(1) + 0.4)
+    guard out < 1 else { return }
+    let inP = easeOutBack(progress(t, 0.0, 0.3))
+    let bannerY = 120 - CGFloat(1 - inP) * 200 - CGFloat(out) * 260
+    let label = NSAttributedString(string: "BREAKING", attributes: [.font: NSFont.systemFont(ofSize: 50, weight: .black), .foregroundColor: NSColor.white, .kern: 4])
+    let tag = NSAttributedString(string: "NEW APP", attributes: [.font: NSFont.systemFont(ofSize: 50, weight: .black), .foregroundColor: night, .kern: 2])
+    let lw = label.size().width + 110, tw = tag.size().width + 50
+    let x0 = (W - lw - tw) / 2
+    red.setFill(); NSBezierPath(roundedRect: NSRect(x: x0, y: bannerY, width: lw + 16, height: 86), xRadius: 14, yRadius: 14).fill()
+    gold.setFill(); NSBezierPath(roundedRect: NSRect(x: x0 + lw, y: bannerY, width: tw, height: 86), xRadius: 14, yRadius: 14).fill()
+    NSColor.white.withAlphaComponent((f / 9) % 2 == 0 ? 1 : 0.25).setFill()
+    NSBezierPath(ovalIn: NSRect(x: x0 + 30, y: bannerY + 31, width: 24, height: 24)).fill()
+    label.draw(at: NSPoint(x: x0 + 72, y: bannerY + 14)); tag.draw(at: NSPoint(x: x0 + lw + 25, y: bannerY + 14))
+    // Ticker.
+    let ty = 1430 + CGFloat(out) * 500
+    rgb(20, 20, 24, 0.95).setFill(); NSRect(x: 0, y: ty, width: W, height: 84).fill()
+    red.setFill(); NSRect(x: 0, y: ty, width: W, height: 6).fill()
+    let text = "JUST IN: CLAUDE CODE AGENTS ARE NOW CATS  ✦  THEY ASK BEFORE THEY DEPLOY  ✦  AGENT CATS FOR MAC  ✦  "
+    let tick = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 36, weight: .heavy), .foregroundColor: NSColor.white])
+    let tw2 = tick.size().width
+    var x = -CGFloat((t * 420).truncatingRemainder(dividingBy: Double(tw2)))
+    while x < W { tick.draw(at: NSPoint(x: x, y: ty + 20)); x += tw2 }
+}
+
 // MARK: render
 
 let cursor = NSCursor.arrow.image
@@ -514,12 +607,18 @@ for f in 0..<frameCount {
         cue("meow", at: S(1) + 0.3 + 4 * 0.13 + 0.2, t, gain: 0.9)
         cue("thud", at: maxedAt, t, gain: 0.8)
         // Big red timer that slams when it hits 47:12.
-        let timerA = CGFloat(progress(t, 0.15, 0.4) * (1 - progress(t, S(1) + 0.1, S(1) + 0.3)))
+        let timerA = hook == "news" ? 0 : CGFloat(progress(t, 0.15, 0.4) * (1 - progress(t, S(1) + 0.1, S(1) + 0.3)))
         if timerA > 0 {
             let secs = Int(easeOut(progress(t, 0.2, maxedAt)) * Double(hookSeconds))
             let pop = t >= maxedAt ? 1 + 0.25 * CGFloat(1 - easeOut(progress(t, maxedAt, maxedAt + 0.3))) : 1 + 0.04 * CGFloat(sin(t * 18))
-            drawPixelCentered(clock(secs), px: 22, y: 1660, scale: pop, alpha: timerA, color: red)
+            drawPixelCentered(clock(secs), px: 22, y: 1450, scale: pop, alpha: timerA, color: red)
         }
+        if hook != "classic" {
+            // Darken the chaos behind the headline so it reads in the first second.
+            NSGradient(colors: [night.withAlphaComponent(0.85), night.withAlphaComponent(0.0)])!
+                .draw(in: NSRect(x: 0, y: 0, width: W, height: 900 * CGFloat(1 - progress(t, S(1) + 0.15, S(1) + 0.35))), angle: -90)
+        }
+        if hook == "news" { cue("sting", at: 0.0, t, gain: 0.8); newsChrome(t: t, f: f) }
         flash(red, t >= maxedAt ? 0.28 * (1 - progress(t, maxedAt, maxedAt + 0.35)) : 0)
         flash(.white, t >= S(1) + 0.3 ? 0.5 * (1 - progress(t, S(1) + 0.3, S(1) + 0.42)) : 0)
     }
@@ -624,9 +723,9 @@ for f in 0..<frameCount {
             let secs = max(1, Int(Double(hookSeconds) * (1 - k)))
             let col = k >= 1 ? mint : red.blended(withFraction: CGFloat(k), of: mint) ?? mint
             let land = t >= rollAt + 0.7 ? 1 + 0.2 * CGFloat(1 - easeOut(progress(t, rollAt + 0.7, rollAt + 1.0))) : 1
-            drawPixelCentered("WAITED", px: 6, y: 1520, alpha: CGFloat(timerIn), color: col)
-            drawPixelCentered(clock(secs), px: 22, y: 1640, scale: land, alpha: CGFloat(timerIn), color: col)
-            sparkles(CGPoint(x: W / 2, y: 1640), age: t - rollAt - 0.7, spread: 300, seed: 77, color: mint)
+            drawPixelCentered("WAITED", px: 6, y: 1330, alpha: CGFloat(timerIn), color: col)
+            drawPixelCentered(clock(secs), px: 22, y: 1440, scale: land, alpha: CGFloat(timerIn), color: col)
+            sparkles(CGPoint(x: W / 2, y: 1440), age: t - rollAt - 0.7, spread: 300, seed: 77, color: mint)
             cue("chime", at: rollAt + 0.7, t, gain: 0.6)
         }
     }
@@ -727,25 +826,27 @@ for f in 0..<frameCount {
         if t >= S(7) + 0.5 {
             let full = pixelText(title, px: 13)
             let part = pixelText(String(title.prefix(typed)), px: 13)
-            let x0 = (W - full.size.width) / 2, ty: CGFloat = 1170
+            let x0 = (W - full.size.width) / 2, ty: CGFloat = 1120
             if typed > 0 { draw(part, NSRect(x: x0, y: ty, width: part.size.width, height: part.size.height), crisp: true) }
             if (f / 8) % 2 == 0 || typed < title.count {
                 orange.setFill(); NSRect(x: x0 + (typed > 0 ? part.size.width + 8 : 0), y: ty, width: 13 * 5, height: 13 * 7).fill()
             }
         }
-        drawPixelCentered("FOR CLAUDE CODE & CODEX", px: 6, y: 1330, alpha: CGFloat(progress(t, S(7) + 1.25, S(7) + 1.5)))
+        drawPixelCentered("FOR CLAUDE CODE & CODEX", px: 6, y: 1265, alpha: CGFloat(progress(t, S(7) + 1.25, S(7) + 1.5)))
         let cta = progress(t, S(7) + 1.5, S(7) + 1.8)
         if cta > 0 {
             cue("pop", at: S(7) + 1.5, t, gain: 0.7)
             let bounce = CGFloat(abs(sin(t * 5))) * 16
-            drawPixelCentered("LINK IN BIO", px: 9, y: 1450, scale: CGFloat(easeOutBack(cta)), color: orange)
-            drawPixelCentered("V", px: 7, y: 1540 + bounce, alpha: CGFloat(cta), color: orange)
+            drawPixelCentered("LINK IN CAPTION", px: 8, y: 1365, scale: CGFloat(easeOutBack(cta)), color: orange)
+            drawPixelCentered("V", px: 7, y: 1520 + bounce, alpha: CGFloat(cta), color: orange)
+            drawPixelCentered("GITHUB.COM/JAHAANB7/AGENT-CATS", px: 4, y: 1440, alpha: CGFloat(progress(t, S(7) + 1.7, S(7) + 2.0)), color: cream)
         }
         NSGraphicsContext.restoreGraphicsState()
     }
 
     crt()
-    for i in 0..<L.count { caption(i, t: t, y: captionY) }
+    if hook == "classic" { caption(0, t: t, y: captionY) } else { headline(t: t, top: hook == "news" ? 250 : 190) }
+    for i in 1..<L.count { caption(i, t: t, y: captionY) }
     for (k, gl) in glitches.enumerated() where t >= gl.0 && t < gl.0 + gl.1 {
         cue("glitch", at: gl.0, t, gain: 0.6)
         glitch(rep, amount: sin(progress(t, gl.0, gl.0 + gl.1) * .pi), seed: f * 13 + k)
