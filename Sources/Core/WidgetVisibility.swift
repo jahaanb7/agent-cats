@@ -15,6 +15,9 @@ struct WidgetVisibility {
     mutating func toggle() {
         if isExpanded { hide() } else { manuallyOpened = true }
     }
+    /// A click somewhere else: put away what you opened, but keep anything still waiting on you.
+    /// Typing in your terminal must never hide a cat that is asking for your OK.
+    mutating func collapse() { manuallyOpened = false }
     mutating func hide() {
         manuallyOpened = false
         dismissed.formUnion(attention)

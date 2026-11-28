@@ -99,6 +99,9 @@ public struct AgentEvent: Sendable {
     public var toolFiles: [String] = [] // files a tool call changes
     public var toolUseId: String?       // dedupes the same call seen by both hook and transcript
     public var prompt: String?          // the user's request, longer than `detail`
+    /// A turn started by the harness, not by you (`<task-notification>`, `<agent-message>`…):
+    /// it continues the current task instead of starting a new one.
+    public var injected = false
     public var question: AgentQuestion? // full question + options (AskUserQuestion)
     public var message: String?         // the agent's latest reply text, for the speech bubble
     public var model: String?

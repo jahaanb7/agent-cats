@@ -702,9 +702,12 @@ struct DashboardView: View {
 
     /// What you asked for lately, what the agent did about it, and how it turned out.
     @ViewBuilder private func recentWork(_ s: Session) -> some View {
-        let tasks = s.tasks.filter { !$0.prompt.isEmpty || !$0.tally.isEmpty || $0.reply != nil }
+        let tasks = s.tasks.filter { !$0.gist.isEmpty || !$0.tally.isEmpty || $0.reply != nil }
         if let latest = tasks.last {
             let busy = latest.endedAt == nil && [.working, .thinking, .permission, .question].contains(s.state)
+            // One plain summary up top: what it's doing right now, or how the task turned out.
+            let headline: String = busy ? Summary.working(s).text
+                : latest.outcome ?? (latest.gist.isEmpty ? "Finished." : "Finished \u{201C}\(latest.gist)\u{201D}.")
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(busy ? "WORKING ON" : "LAST TASK").font(Pix.mono(10, .heavy)).foregroundStyle(Pix.soft)
@@ -712,15 +715,11 @@ struct DashboardView: View {
                     Text(Self.ago(latest.startedAt)).font(.system(size: 10)).foregroundStyle(Pix.soft.opacity(0.8))
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    if !latest.prompt.isEmpty {
-                        Text("\u{201C}\(clipped(latest.prompt, 220))\u{201D}")
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Pix.ink)
-                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let outcome = busy ? nil : latest.outcome {
-                        workLine("RESULT", outcome, Color(red: 0.30, green: 0.45, blue: 0.62))
-                    } else if busy, let now = s.ask.map(Speech.ongoing) ?? s.activity {
-                        workLine("NOW", now, Pix.orange)
+                    Text(headline)
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Pix.ink)
+                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    if !busy, !latest.gist.isEmpty, latest.outcome != nil {
+                        workLine("ASKED", latest.gist, Pix.soft)
                     }
                     if !latest.tally.isEmpty { workLine("DID", latest.tally, Pix.green) }
                     if !latest.files.isEmpty {
@@ -740,7 +739,7 @@ struct DashboardView: View {
                         Text("EARLIER").font(Pix.mono(9, .heavy)).foregroundStyle(Pix.soft)
                         ForEach(Array(earlier.enumerated()), id: \.offset) { _, t in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(t.prompt.isEmpty ? "(picked up mid-task)" : clipped(t.prompt, 90))
+                                Text(t.gist.isEmpty ? "(picked up mid-task)" : t.gist)
                                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Pix.ink).lineLimit(1)
                                 Text([t.outcome.map { clipped($0, 140) }, t.tally.isEmpty ? nil : t.tally].compactMap { $0 }.joined(separator: "  ·  "))
                                     .font(.system(size: 11)).foregroundStyle(Pix.soft).lineLimit(2)

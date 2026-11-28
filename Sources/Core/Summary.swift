@@ -94,6 +94,43 @@ public enum Summary {
 
     // MARK: prose
 
+    /// Text the harness sends as a "prompt" (`<task-notification>…`, `<agent-message …>`,
+    /// `<command-name>…`): not something you typed.
+    public static func isInjected(_ text: String?) -> Bool {
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), t.hasPrefix("<") else { return false }
+        return t.range(of: #"^<[a-zA-Z][\w-]*[\s>/]"#, options: .regularExpression) != nil
+    }
+
+    /// A request, cleaned up into one readable line: no `<tags>`, `[Image #1]` / `[Pasted text …]`
+    /// placeholders, markdown or line breaks; the first sentence or two, capped.
+    public static func gist(_ text: String, max n: Int = 90) -> String {
+        var t = text
+        // Whole injected blocks first (<system-reminder>…</system-reminder>), then stray tags.
+        t = t.replacingOccurrences(of: #"<([a-zA-Z][\w-]*)[^>]*>[\s\S]*?</\1>"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"</?[a-zA-Z][\w-]*[^>]*>"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\[(Image|Pasted text|Pasted image|File)[^\]]*\]"#, with: " ", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"(?m)^\s*/[a-z][\w:-]*\s*$"#, with: " ", options: .regularExpression)
+        // Prompts wrap lines mid-sentence; one line reads better than a sentence per line.
+        t = t.replacingOccurrences(of: #"\s*\n\s*"#, with: " ", options: .regularExpression)
+        let s = sentences(t)
+        var out = ""
+        for sentence in s {
+            let next = out.isEmpty ? sentence : out + " " + sentence
+            if !out.isEmpty && next.count > n { break }
+            out = next
+            if out.count >= n / 2 { break }
+        }
+        if out.trimmingCharacters(in: .whitespaces).isEmpty {
+            // Nothing but a pasted picture or file.
+            return text.range(of: #"\[(Image|Pasted image)"#, options: [.regularExpression, .caseInsensitive]) != nil ? "(an image you shared)"
+                : text.range(of: #"\[(Pasted text|File)"#, options: [.regularExpression, .caseInsensitive]) != nil ? "(text you pasted)" : ""
+        }
+        out = out.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        // A headline, not a sentence: no full stop at the end (questions keep their "?").
+        while out.hasSuffix(".") && !out.hasSuffix("...") { out.removeLast() }
+        return clip(out, n)
+    }
+
     /// The first real sentence of a reply, without markdown, capped. "" stays "".
     public static func firstSentence(_ text: String, max n: Int = 160) -> String {
         let sentences = Summary.sentences(text)
@@ -190,6 +227,9 @@ public struct WorkTask: Sendable, Equatable {
         if failures > 0 { parts.append("\(failures) failed step\(failures == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")
     }
+
+    /// What you asked for, in one clean line ("" when it came from the harness, not you).
+    public var gist: String { prompt.isEmpty ? "" : Summary.gist(prompt) }
 
     /// The outcome in a sentence or two, from its final reply.
     public var outcome: String? { reply.map { Summary.brief($0) }.flatMap { $0.isEmpty ? nil : $0 } }

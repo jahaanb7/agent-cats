@@ -74,8 +74,8 @@ extension Summary {
     public static func working(_ s: Session) -> (text: String, detail: String?) {
         let task = s.tasks.last.flatMap { $0.endedAt == nil ? $0 : nil }
         var parts: [String] = []
-        if let p = task?.prompt.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
-            parts.append("Working on \u{201C}\(clip(p, 80))\u{201D}.")
+        if let g = task?.gist, !g.isEmpty {
+            parts.append("Working on \u{201C}\(g)\u{201D}.")
         }
         if s.state == .working, let ask = s.ask {
             parts.append(Speech.ongoing(ask))

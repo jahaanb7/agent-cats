@@ -105,9 +105,10 @@ public struct Speech: Equatable, Sendable {
             if let q = s.question, claude, q.multiSelect || q.more > 0 || q.options.isEmpty || q.options.count > 9 {
                 // Multi-part and multi-select questions need the terminal's own picker.
                 let note = q.multiSelect ? "(pick several in the terminal)" : "(+\(q.more) more questions in the terminal)"
+                // You can still leave a message: it goes out once the question is settled.
                 return Speech(mood: .question, headline: "Pick for me?", text: q.text + "\n" + note,
                               choices: [.init(label: "Answer in terminal", reply: .openTerminal, primary: true)],
-                              textReply: nil, placeholder: "", token: token)
+                              textReply: .queue, placeholder: "Queue a message for after…", token: token)
             }
             if let q = s.question, claude {
                 let text = q.text
@@ -135,9 +136,10 @@ public struct Speech: Equatable, Sendable {
                           placeholder: "Reply to keep going…", token: token)
 
         case .error:
+            // The agent is back at its prompt after an error: tell it what to do next.
             return Speech(mood: .error, headline: "I hit a snag", text: s.activity ?? "Something went wrong.",
                           choices: [.init(label: "Open terminal", reply: .openTerminal, primary: true)],
-                          textReply: nil, placeholder: "", token: token)
+                          textReply: .keys(prefix: []), placeholder: "Tell me what to do…", token: token)
 
         case .working, .thinking:
             // A brief of the request it's on and what it's doing now; anything you type is queued

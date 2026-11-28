@@ -187,6 +187,13 @@ enum SelfTest {
         widget.show()
         widget.show()
         check(widget.isExpanded, "opening app reveals room even when already running")
+        // Clicking in another app (your terminal) never hides a cat that is asking for you.
+        var w2 = WidgetVisibility()
+        w2.update(attention: ["permission-1"])
+        w2.collapse()
+        check(w2.isExpanded, "click elsewhere keeps a waiting request on screen")
+        w2.show(); w2.collapse(); w2.update(attention: [])
+        check(!w2.isExpanded, "click elsewhere tucks a room you opened yourself")
     }
 
     static func approvals() {
@@ -298,7 +305,7 @@ enum SelfTest {
         var multi = s; multi.question?.more = 1
         check(Speech.make(multi, hookPending: false).choices.map(\.reply) == [.openTerminal], "multi-question prompts go to the terminal")
         multi = s; multi.question?.multiSelect = true
-        check(Speech.make(multi, hookPending: false).textReply == nil, "multi-select goes to the terminal")
+        check(Speech.make(multi, hookPending: false).textReply == .queue && Speech.make(multi, hookPending: false).choices.map(\.reply) == [.openTerminal], "multi-select answers in the terminal; typed text is queued")
         var none = s; none.question?.options = []
         check(Speech.make(none, hookPending: false).choices.map(\.reply) == [.openTerminal], "question without options goes to the terminal")
         var many = s; many.question?.options = (1...10).map { "o\($0)" }
@@ -449,6 +456,18 @@ enum SelfTest {
         check(t[0].endedAt != nil && t[0].tally == "changed 1 file · ran 1 command", "tally (got \(t[0].tally))")
         store.apply(hook("UserPromptSubmit", ["prompt": "now add a test"])!)
         check(store.sessions["S1"]!.tasks.count == 2, "next prompt starts a new task")
+        // Harness wake-ups (background job results, helper hand-backs) continue the task.
+        store.apply(hook("Stop", [:])!)
+        store.apply(hook("UserPromptSubmit", ["prompt": "<task-notification> <task-id>a82</task-id> <output-file>/tmp/x</output-file></task-notification>"])!)
+        let s1 = store.sessions["S1"]!
+        check(s1.tasks.count == 2 && s1.tasks[1].prompt == "now add a test" && s1.tasks[1].endedAt == nil,
+              "injected prompt continues the task (got \(s1.tasks.map(\.prompt)))")
+        check(Summary.isInjected("<agent-message from=\"a75\"> [Subagent hand-back]") && !Summary.isInjected("<3 this") && !Summary.isInjected("fix it"),
+              "injected prompt detection")
+        check(Summary.gist("[Image #1] the widget is broken,\nsometimes the bubble is missing. Also other stuff here that goes on and on for a while.")
+              == "the widget is broken, sometimes the bubble is missing", "gist drops placeholders and joins lines (got \(Summary.gist("[Image #1] the widget is broken,\nsometimes the bubble is missing. Also other stuff here that goes on and on for a while.")))")
+        check(Summary.gist("[Image #2]") == "(an image you shared)", "image-only prompt gist")
+        check(Summary.gist("<system-reminder>ignore</system-reminder> redo the thinking and research") == "redo the thinking and research", "gist drops tag blocks")
     }
 
     static func queueing() {
@@ -465,6 +484,8 @@ enum SelfTest {
         check(sp.headline == "Working on it" && sp.textReply == .queue, "working bubble queues what you type")
         check(sp.steps(forText: "hi") == nil, "queued text is never typed straight away")
         check(Speech.make(s, hookPending: false, canType: false).textReply == nil, "no queue when the terminal can't be typed into")
+        var err = s; err.state = .error; err.activity = "API error"
+        check(Speech.make(err, hookPending: false).textReply == .keys(prefix: []), "an error still takes a typed reply")
         s.state = .thinking
         check(Speech.make(s, hookPending: false).text.hasSuffix("Thinking about the next step."), "thinking summary")
         s.tasks = []; s.state = .working; s.ask = nil
