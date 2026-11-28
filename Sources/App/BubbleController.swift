@@ -33,7 +33,9 @@ final class BubbleController {
     private var pendingClose: DispatchWorkItem?
     private var placeQueued = false
     private var watch: AnyCancellable?
-    private var targets: [String: (pid: Int32?, ok: Bool, app: String?)] = [:]
+    private var targets: [String: (pid: Int32?, tty: String?, ok: Bool, app: String?)] = [:]
+    /// Unsent text and files per cat, so closing a bubble (or clicking elsewhere) never loses them.
+    private var drafts: [String: (text: String, files: [URL])] = [:]
     private let started = Date()
     private var chimed = Set<String>()           // tokens already announced with a sound
     private var fadeGen = 0
@@ -102,7 +104,8 @@ final class BubbleController {
 
     /// Double-click: make sure the bubble is up, then jump to the terminal. The bubble stays.
     func doubleClick(_ session: Session) {
-        if sessionID != session.id { open(session.id, auto: false) }
+        // The first click of the pair may have just closed this bubble; bring it straight back.
+        if sessionID != session.id { open(session.id, auto: false) } else { showPanel(key: false) }
         UserDefaults.standard.set(true, forKey: "bubbleDoubleClickLearned")
         model.showHint = false
         TerminalJump.open(session)
@@ -114,6 +117,8 @@ final class BubbleController {
         if capturing { return true }
         // Questions stay until answered; everything else gets out of the way.
         if model.speech?.needsAnswer == true, model.status != .sent { return true }
+        // Half-written messages stay up, so you can check something in the terminal and come back.
+        if !model.draft.isEmpty || !model.attachments.isEmpty || model.status == .sending { return true }
         close(dismissed: false)
         return true
     }
@@ -131,6 +136,7 @@ final class BubbleController {
         }
         pendingClose?.cancel(); pendingClose = nil
         if release, let id = sessionID { releaseHook(id) }
+        saveDraft()
         sessionID = nil
         fadeOut()
         DispatchQueue.main.async { [weak self] in
@@ -152,7 +158,11 @@ final class BubbleController {
     private func open(_ id: String, auto: Bool) {
         guard let entry = entries[id], env.catRect(id) != nil else { return }
         pendingClose?.cancel(); pendingClose = nil
-        if sessionID != id { model.draft = ""; model.attachments = [] }
+        if sessionID != id {
+            saveDraft()
+            let d = drafts[id]
+            model.draft = d?.text ?? ""; model.attachments = d?.files ?? []
+        }
         sessionID = id
         self.auto = auto
         queue.removeAll { $0 == id }
@@ -173,14 +183,31 @@ final class BubbleController {
         updateWaiting()
         model.generation += 1
         placeNow()
-        fadeGen += 1
-        panel.alphaValue = 1
-        if auto { panel.orderFrontRegardless() } else { panel.makeKeyAndOrderFront(nil) }
+        showPanel(key: !auto)
         if auto, model.speech?.needsAnswer == true, let token = model.speech?.token, chimed.insert(token).inserted {
             env.chime()
         }
         env.hop(id)
         scheduleAutoHide()
+    }
+
+    /// Puts the bubble on screen at full opacity. Cancels a fade still running from a close a moment
+    /// ago (the first click of a double-click): without that the fade could finish at alpha 0 and
+    /// leave an invisible bubble that counts as open.
+    private func showPanel(key: Bool) {
+        fadeGen += 1
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            panel.animator().alphaValue = 1
+        }
+        panel.alphaValue = 1
+        if key { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+    }
+
+    private func saveDraft() {
+        guard let id = sessionID else { return }
+        if model.draft.isEmpty && model.attachments.isEmpty { drafts[id] = nil }
+        else { drafts[id] = (model.draft, model.attachments) }
     }
 
     /// Next cat that wants to talk, from the "+N more" chip. The current one waits its turn.
@@ -200,13 +227,13 @@ final class BubbleController {
 
     /// Whether replies can be typed into this session's terminal (cached per process).
     private func target(_ s: Session) -> (ok: Bool, app: String?) {
-        if let c = targets[s.id], c.pid == s.pid { return (c.ok, c.app) }
+        if let c = targets[s.id], c.pid == s.pid, c.tty == s.tty { return (c.ok, c.app) }
         var r: (ok: Bool, app: String?) = (TerminalJump.devicePath(s) != nil, nil)
         if let app = s.pid.flatMap(TerminalJump.owningApp(of:)) {
             r.app = app.localizedName
             if let id = app.bundleIdentifier { r.ok = r.ok && [TerminalJump.terminalID, TerminalJump.iTermID].contains(id) }
         }
-        targets[s.id] = (s.pid, r.ok, r.app)
+        targets[s.id] = (s.pid, s.tty, r.ok, r.app)
         return r
     }
 
@@ -242,6 +269,7 @@ final class BubbleController {
         entries = Dictionary(uniqueKeysWithValues: list.map { ($0.session.id, $0) })
         reviveIfHidden()
         targets = targets.filter { entries[$0.key] != nil }
+        drafts = drafts.filter { entries[$0.key] != nil }
         refreshOpenBubble()
         for e in list { considerSpeaking(e.session) }
         speakNext()
@@ -260,8 +288,7 @@ final class BubbleController {
         guard env.catRect(id) != nil else { close(dismissed: false); return }
         StartupLog.write("Bubble was off screen while open; showing it again")
         placeNow()
-        panel.alphaValue = 1
-        panel.orderFrontRegardless()
+        showPanel(key: false)
     }
 
     private func refreshOpenBubble() {
@@ -270,7 +297,26 @@ final class BubbleController {
         guard let current = model.speech, model.status != .sending else { queuePlace(); return }
         let fresh = speech(for: e.session)
         if fresh.token != current.token {
-            // The agent moved on. After a reply that's success: let "Sent" show, then go.
+            // The agent moved on. A new question or request always shows at once, even right
+            // after you replied (it used to wait for this bubble to close and reopen).
+            if fresh.needsAnswer {
+                spoken[id] = fresh.token
+                model.status = .idle
+                model.speech = fresh
+                model.generation += 1
+                env.hop(id)
+                scheduleAutoHide()
+                syncQueue(); queuePlace(); return
+            }
+            // You opened this bubble: keep it up with what the cat is doing now, so you can keep
+            // talking (anything typed while it works is queued).
+            if !auto && (model.status == .sent || current.needsAnswer) {
+                spoken[id] = fresh.token
+                if model.status == .sent { model.status = .idle }
+                showQuietly(fresh, over: current)
+                syncQueue(); queuePlace(); return
+            }
+            // The cat spoke up on its own: after a reply that's success: let "Sent" show, then go.
             // An unanswered question that got answered in the terminal just closes.
             if model.status == .sent || (current.needsAnswer && !fresh.needsAnswer) {
                 var frozen = current; frozen.token = fresh.token; frozen.choices = []; frozen.textReply = nil
@@ -333,10 +379,11 @@ final class BubbleController {
         // A cat that's off screen (basket, room tucked) waits without blocking the others.
         guard let next = queue.first(where: { env.catRect($0) != nil }), let s = entries[next]?.session else { return }
         if isOpen {
-            // Only a bubble the cat opened itself, that isn't asking anything and that you aren't
-            // using, gives way — and only to something urgent.
-            guard auto, let cur = model.speech, !cur.needsAnswer, model.draft.isEmpty, model.attachments.isEmpty, !capturing, !panel.isKeyWindow,
-                  model.status == .idle, s.wantsYou else { return }
+            // A bubble that isn't asking anything and holds nothing you've typed gives way to a cat
+            // that needs you, so a permission request never sits behind a status bubble.
+            guard let cur = model.speech, !cur.needsAnswer, model.draft.isEmpty, model.attachments.isEmpty, !capturing,
+                  model.status != .sending, s.wantsYou else { return }
+            saveDraft()
         }
         open(next, auto: true)
     }
@@ -413,6 +460,7 @@ final class BubbleController {
             }
             model.draft = ""
             model.attachments = []
+            drafts[id] = nil
             outboxNote[id] = nil
             model.status = .queued
             env.hop(id)
@@ -478,8 +526,10 @@ final class BubbleController {
     private func perform(_ reply: Speech.Reply, text: String?) {
         guard let id = sessionID, let s = entries[id]?.session, let sp = model.speech, model.status != .sending else { return }
         if case .openTerminal = reply { openTerminal(); return }
-        // Answer only the moment you were looking at.
-        guard Speech.token(s) == sp.token else {
+        // Answer only the moment you were looking at. A waiting hook request is matched by the request
+        // itself, so unrelated activity in the session can't make Allow fail.
+        let hookStillWaiting: Bool = { if case .hook = reply { return sp.mood == .permission && env.pendingApproval(id) != nil }; return false }()
+        guard hookStillWaiting || Speech.token(s) == sp.token else {
             model.status = .failed("The agent already moved on, so I didn't send that.")
             refreshOpenBubble(); return
         }
@@ -529,10 +579,14 @@ final class BubbleController {
         guard status == .sent else { refreshOpenBubble(); return }
         model.draft = ""
         model.attachments = []
+        drafts[id] = nil
         env.hop(id)
         DispatchQueue.main.async { [weak self] in self?.deliverQueued() }
         // The agent usually reacts (token changes → close). If it doesn't visibly, tidy up anyway.
-        scheduleClose(after: 4)
+        scheduleClose(after: 4) { [weak self] in
+            guard let self else { return false }
+            return !self.model.draft.isEmpty || !self.model.attachments.isEmpty || self.panel.isKeyWindow
+        }
         refreshOpenBubble()
     }
 

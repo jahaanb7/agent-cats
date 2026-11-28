@@ -71,7 +71,10 @@ public enum HookParser {
         var question: AgentQuestion?
         switch name {
         case "SessionStart": kind = .sessionStart; detail = obj["source"] as? String
-        case "UserPromptSubmit": kind = .prompt; detail = (obj["prompt"] as? String).map { clip($0) }
+        case "UserPromptSubmit":
+            kind = .prompt
+            // Background-task results and subagent hand-backs arrive as XML-wrapped "prompts".
+            if !Summary.isInjected(obj["prompt"] as? String) { detail = (obj["prompt"] as? String).map { clip(Summary.gist($0, max: 120)) } }
         case "PreToolUse":
             kind = obj["tool_name"] as? String == "AskUserQuestion" ? .question : .toolStart
             detail = toolLabel(obj["tool_name"] as? String ?? "tool", obj["tool_input"])
@@ -111,7 +114,9 @@ public enum HookParser {
         }
         if name == "Notification", kind == .permission, let m = obj["message"] as? String { ev.ask = Summary.firstSentence(m) }
         ev.toolUseId = obj["tool_use_id"] as? String
-        if name == "UserPromptSubmit", let p = obj["prompt"] as? String { ev.prompt = speechClip(p, 300) }
+        if name == "UserPromptSubmit", let p = obj["prompt"] as? String {
+            if Summary.isInjected(p) { ev.injected = true } else { ev.prompt = speechClip(p, 300) }
+        }
         ev.question = question
         if let m = obj["last_assistant_message"] as? String, !m.isEmpty { ev.message = speechClip(m) }
         ev.cwd = obj["cwd"] as? String
@@ -149,7 +154,7 @@ public final class ClaudeTranscriptParser {
             if (o["isMeta"] as? Bool) == true { return [] }
             if let text = msg["content"] as? String {
                 if text.hasPrefix("<") { return [] }   // slash-command wrappers, local output
-                var e = ev(.prompt); e.detail = clip(text); e.prompt = speechClip(text, 300); return [e]
+                var e = ev(.prompt); e.detail = clip(Summary.gist(text, max: 120)); e.prompt = speechClip(text, 300); return [e]
             }
             var out: [AgentEvent] = []
             for part in msg["content"] as? [[String: Any]] ?? [] {
@@ -158,7 +163,7 @@ public final class ClaudeTranscriptParser {
                     var e = ev((part["is_error"] as? Bool) == true ? .toolFailed : .toolEnd)
                     e.detail = nil; out.append(e)
                 case "text":
-                    if let t = part["text"] as? String, !t.hasPrefix("<") { var e = ev(.prompt); e.detail = clip(t); e.prompt = speechClip(t, 300); out.append(e) }
+                    if let t = part["text"] as? String, !t.hasPrefix("<") { var e = ev(.prompt); e.detail = clip(Summary.gist(t, max: 120)); e.prompt = speechClip(t, 300); out.append(e) }
                 default: break
                 }
             }

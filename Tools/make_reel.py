@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Builds dist/agent-cats-reel.mp4: voiceover, scene timing, frames, chiptune bed, sound effects, mix.
+"""Builds a promo reel: voiceover, scene timing, frames, chiptune bed, sound effects, mix.
 
-Voice: macOS `say` (REEL_VOICE, default Samantha). To use a better voice (your own, ElevenLabs, …),
-put one file per line in a folder named 0.wav … 7.wav (or .mp3/.m4a/.aiff) and set REEL_VO_DIR.
-Only the standard library, ffmpeg and swiftc are needed.
+  make_reel.py [original|news|pov|all]      default: original → dist/agent-cats-reel.mp4
+
+Voice: Kokoro, a local neural TTS (run Tools/setup-voice.sh once); REEL_VOICE overrides the variant's
+Kokoro voice (af_heart, af_bella, am_michael, bf_emma, …). Without Kokoro it falls back to macOS `say`.
+To use your own recordings, put 0.wav … 7.wav (or .mp3/.m4a/.aiff) in a folder and set REEL_VO_DIR.
 """
 import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -12,18 +14,48 @@ ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 
 # (spoken line, on-screen caption). Each line opens a scene of the storyboard in Tools/Reel/main.swift.
-LINES = [
-    ("My AI agent waited forty-seven minutes for me to click yes.", "My AI agent waited 47 minutes for me to click YES"),
-    ("So I turned them all into cats.", "So I turned them all into cats"),
-    ("Every Claude Code session gets a cat in my menu bar.", "Every Claude Code session gets a cat in my menu bar"),
-    ("When one needs me, it asks. In plain English.", "When one needs me, it asks in plain English"),
-    ("One click. Back to work.", "One click. Back to work."),
-    ("Questions? Answer right from the bubble.", "Questions? Answer right from the bubble"),
-    ("Then it tells me what it actually got done.", "Then it tells me what it actually got done"),
-    ("Agent Cats. Link in bio.", "Agent Cats. Link in bio."),
-]
+# hook: "classic" (caption + red timer), "news" (breaking-news headline), "pov" (POV headline + timer).
+VARIANTS = {
+    "original": dict(
+        out="agent-cats-reel.mp4", hook="classic", voice="af_heart", speed=1.08, key=0,
+        lines=[
+            ("My AI agent waited forty-seven minutes for me to click yes.", "My AI agent waited 47 minutes for me to click YES"),
+            ("So I turned them all into cats.", "So I turned them all into cats"),
+            ("Every Claude Code session gets a cat in my menu bar.", "Every Claude Code session gets a cat in my menu bar"),
+            ("When one needs me, it asks. In plain English.", "When one needs me, it asks in plain English"),
+            ("One click. Back to work.", "One click. Back to work."),
+            ("Questions? Answer right from the bubble.", "Questions? Answer right from the bubble"),
+            ("Then it tells me what it actually got done.", "Then it tells me what it actually got done"),
+            ("Agent Cats. The link is in the caption.", "Agent Cats. Link in the caption."),
+        ]),
+    "news": dict(
+        out="agent-cats-reel-news.mp4", hook="news", voice="af_bella", speed=1.12, key=2,
+        lines=[
+            ("A new app just came out that lets you turn your Claude into cats?!", "A NEW APP JUST CAME OUT THAT LETS YOU TURN YOUR CLAUDE INTO CATS!?"),
+            ("Like, actual cats. Watch.", "Like, actual cats. Watch."),
+            ("Every Claude Code session becomes a little cat in your menu bar.", "Every Claude Code session becomes a cat in your menu bar"),
+            ("Need permission? It just asks you, in plain English.", "Need permission? It just asks you"),
+            ("One click, and it's back to work.", "One click and it's back to work"),
+            ("It even asks you questions, right in the bubble.", "It even asks you questions right in the bubble"),
+            ("And when it's done, it tells you exactly what it did.", "And when it's done, it tells you exactly what it did"),
+            ("It's called Agent Cats. Link's in the caption.", "It's called Agent Cats. Link in the caption."),
+        ]),
+    "pov": dict(
+        out="agent-cats-reel-pov.mp4", hook="pov", voice="af_heart", speed=1.12, key=-3,
+        lines=[
+            ("P.O.V. You've got five Claude agents running, and every single one is waiting on you.", "POV: 5 CLAUDE AGENTS RUNNING AND EVERY SINGLE ONE IS WAITING ON YOU"),
+            ("Not anymore.", "Not anymore."),
+            ("Now they all live in my menu bar, as cats.", "Now they all live in my menu bar as cats"),
+            ("The second one needs me, it taps me on the shoulder.", "The second one needs me, it taps me"),
+            ("Approve. Done.", "Approve. Done."),
+            ("I answer their questions without even opening a terminal.", "I answer their questions without opening a terminal"),
+            ("And I get a recap of everything they shipped.", "And I get a recap of everything they shipped"),
+            ("Agent Cats. It's free. Link's in the caption.", "Agent Cats. It's free. Link in the caption."),
+        ]),
+}
 GAP = [0.3, 0.25, 0.25, 0.1, 0.25, 0.25, 0.25]      # pause after each line
 MIN_SCENE = [2.4, 2.0, 2.5, 2.0, 1.4, 2.3, 2.6]     # room for the visuals to land
+TTS_HOME = Path(os.environ.get("AGENTCATS_TTS_HOME", Path.home() / ".cache" / "agentcats-tts"))
 SR = 48000
 
 
@@ -43,19 +75,34 @@ def synth(path, expr, dur, post=None):
         "-ac", "1", path)
 
 
-def voiceover(work):
+def kokoro_ready():
+    return (TTS_HOME / ".venv" / "bin" / "python").exists() and (TTS_HOME / "kokoro-v1.0.onnx").exists()
+
+
+def voiceover(work, v):
     vo_dir = os.environ.get("REEL_VO_DIR")
-    voice = os.environ.get("REEL_VOICE", "Samantha")
-    clips = []
-    for i, (spoken, _) in enumerate(LINES):
-        raw = None
-        if vo_dir:
+    raws = []
+    if vo_dir:
+        for i, (spoken, _) in enumerate(v["lines"]):
             raw = next((p for p in (Path(vo_dir) / f"{i}{ext}" for ext in (".wav", ".mp3", ".m4a", ".aiff")) if p.exists()), None)
             if raw is None:
                 sys.exit(f"REEL_VO_DIR is missing line {i}: {spoken!r}")
-        else:
-            raw = work / f"say{i}.aiff"
-            run("say", "-v", voice, "-r", "185", "-o", raw, spoken)
+            raws.append(raw)
+    elif kokoro_ready():
+        voice = os.environ.get("REEL_VOICE", v["voice"])
+        print(f"    kokoro voice {voice}")
+        raws = [work / f"tts{i}.wav" for i in range(len(v["lines"]))]
+        job = {"voice": voice, "speed": v["speed"], "lines": [[spoken, str(r)] for (spoken, _), r in zip(v["lines"], raws)]}
+        (work / "tts.json").write_text(json.dumps(job))
+        run(TTS_HOME / ".venv" / "bin" / "python", "-I", ROOT / "Tools" / "kokoro_tts.py", work / "tts.json")
+    else:
+        voice = os.environ.get("REEL_VOICE", "Samantha")
+        print(f"    Kokoro not set up (Tools/setup-voice.sh); falling back to `say -v {voice}`")
+        for i, (spoken, _) in enumerate(v["lines"]):
+            raws.append(work / f"say{i}.aiff")
+            run("say", "-v", voice, "-r", "185", "-o", raws[-1], spoken)
+    clips = []
+    for i, raw in enumerate(raws):
         clip = work / f"vo{i}.wav"
         # Trim silence, tidy the low end, add presence and a little compression.
         run("ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-af",
@@ -68,17 +115,17 @@ def voiceover(work):
     return clips
 
 
-def timeline(clips):
+def timeline(clips, v):
     lines, t = [], 0.15
-    for i, ((_, cap), (_, d)) in enumerate(zip(LINES, clips)):
+    for i, ((_, cap), (_, d)) in enumerate(zip(v["lines"], clips)):
         lines.append({"caption": cap, "start": round(t, 3), "end": round(t + d, 3)})
         if i < len(GAP):
             t += max(d + GAP[i], MIN_SCENE[i])
     total = lines[-1]["start"] + max(clips[-1][1] + 1.3, 2.8)
-    return {"lines": lines, "duration": round(total, 3)}
+    return {"lines": lines, "duration": round(total, 3), "hook": v["hook"]}
 
 
-def sound_bank(work, tl):
+def sound_bank(work, tl, key=0):
     fx = {
         "pop": ("0.6*sin(2*PI*(380*t+3200*t*t))*exp(-28*t)", 0.15, None),
         "click": ("0.7*(random(0)*2-1)*exp(-260*t)+0.5*sin(2*PI*2400*t)*exp(-140*t)", 0.06, None),
@@ -90,6 +137,8 @@ def sound_bank(work, tl):
         "notify": ("0.28*(sin(2*PI*1046.5*t)*lt(t,0.11)+gte(t,0.1)*sin(2*PI*1568*t))*exp(-6*t)", 0.6, None),
         "roll": ("0.3*(random(0)*2-1)*exp(-260*mod(t,0.045))*lt(t,0.7)", 0.75, "highpass=f=1800"),
         "thud": ("0.9*sin(2*PI*(95-70*t)*t)*exp(-13*t)", 0.35, "lowpass=f=400"),
+        # A breaking-news sting: a rising sweep into a bright brassy stab.
+        "sting": ("0.25*(random(0)*2-1)*pow(t/0.35,3)*lt(t,0.35)+gte(t,0.35)*0.42*(sgn(sin(2*PI*587.3*t))+0.8*sgn(sin(2*PI*880*t))+0.6*sgn(sin(2*PI*1174.7*t)))*exp(-5*(t-0.35))", 1.2, "lowpass=f=4500,highpass=f=120"),
         "bell": ("0.26*(sin(2*PI*2093*t)+0.6*sin(2*PI*2637*t)+0.35*sin(2*PI*3136*t)+0.2*sin(2*PI*4186*t))*exp(-3.2*t)*(1+0.25*sin(2*PI*8*t))", 1.5, None),
         # A synthesized "mrrow?": a gliding voice with harmonics.
         "meow": ("st(0,2*PI*(520*t+460*0.6/PI*(1-cos(PI*t/0.6))+6*sin(2*PI*7*t)/(2*PI*7)));"
@@ -113,6 +162,8 @@ def sound_bank(work, tl):
     bass = "0.32*(sin(2*PI*130.81*pow(2,ld(1)/12)*t)+0.3*sin(4*PI*130.81*pow(2,ld(1)/12)*t))*exp(-3*mod(t,0.5))"
     kick = "0.5*sin(2*PI*(48+110*exp(-28*mod(t,0.5)))*mod(t,0.5))*exp(-10*mod(t,0.5))"
     hat = "0.08*(random(0)*2-1)*exp(-70*mod(t+0.25,0.5))"
+    shift = 2 ** (key / 12)
+    lead = lead.replace("523.25", f"{523.25 * shift:.2f}"); bass = bass.replace("130.81", f"{130.81 * shift:.2f}")
     synth(work / "music.wav", root + third + step + arp + f"{lead}+{bass}+{kick}+{hat}", music_len,
           f"lowpass=f=5000,afade=t=in:d=0.05,afade=t=out:st={max(0, music_len - 0.8)}:d=0.8")
     return paths, hook_end
@@ -144,14 +195,13 @@ def mix(work, clips, tl, cues, paths, hook_end):
     return out
 
 
-def main():
-    for tool in ("ffmpeg", "ffprobe", "swiftc", "say"):
-        if not shutil.which(tool):
-            sys.exit(f"{tool} is required (ffmpeg: brew install ffmpeg)")
+def build(name):
+    v = VARIANTS[name]
     work = Path(tempfile.mkdtemp(prefix="agentcats-reel."))
     try:
-        print("1/5 voiceover"); clips = voiceover(work)
-        tl = timeline(clips); (work / "timeline.json").write_text(json.dumps(tl, indent=2))
+        print(f"== {name} → dist/{v['out']}")
+        print("1/5 voiceover"); clips = voiceover(work, v)
+        tl = timeline(clips, v); (work / "timeline.json").write_text(json.dumps(tl, indent=2))
         print(f"    {tl['duration']:.1f}s, lines at " + ", ".join(f"{l['start']:.1f}" for l in tl["lines"]))
         print("2/5 compiling renderer")
         app_sources = [p for p in sorted(Path("Sources/App").glob("*.swift")) if p.name != "main.swift"]
@@ -168,18 +218,29 @@ def main():
         if render.wait() != 0:
             sys.exit("renderer failed")
         cues = json.loads((work / "frames" / "sfx.json").read_text())
-        print("4/5 music, sound effects, mix"); paths, hook_end = sound_bank(work, tl)
+        print("4/5 music, sound effects, mix"); paths, hook_end = sound_bank(work, tl, v["key"])
         audio = mix(work, clips, tl, cues, paths, hook_end)
         print("5/5 encoding")
         Path("dist").mkdir(exist_ok=True)
         run("ffmpeg", "-loglevel", "error", "-y", "-i", silent, "-i", audio, "-c:v", "copy", "-c:a", "copy", "-t", str(tl["duration"]),
-            "-movflags", "+faststart", "dist/agent-cats-reel.mp4")
+            "-movflags", "+faststart", f"dist/{v['out']}")
         if os.environ.get("REEL_KEEP"):
             print(f"kept work files in {work}")
-        print("dist/agent-cats-reel.mp4")
+        print(f"dist/{v['out']}")
     finally:
         if not os.environ.get("REEL_KEEP"):
             shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    for tool in ("ffmpeg", "ffprobe", "swiftc"):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is required (ffmpeg: brew install ffmpeg)")
+    which = sys.argv[1] if len(sys.argv) > 1 else "original"
+    if which != "all" and which not in VARIANTS:
+        sys.exit(f"usage: make_reel.py [{'|'.join(VARIANTS)}|all]")
+    for name in (VARIANTS if which == "all" else [which]):
+        build(name)
 
 
 if __name__ == "__main__":

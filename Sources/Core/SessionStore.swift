@@ -90,6 +90,11 @@ public final class SessionStore {
             return s.tasks.count - 1
         }
         switch e.kind {
+        case .prompt where drivesState && e.injected:
+            // The harness woke the agent (a background job finished, a helper reported back):
+            // same task, still going.
+            if let i = s.tasks.indices.last { s.tasks[i].endedAt = nil }
+            else { s.tasks.append(WorkTask(prompt: "", startedAt: e.time)) }
         case .prompt where drivesState:
             if let i = s.tasks.indices.last, s.tasks[i].endedAt == nil { s.tasks[i].endedAt = e.time }
             let text = e.prompt ?? e.detail ?? ""

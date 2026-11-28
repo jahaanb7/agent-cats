@@ -325,7 +325,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private func hideRoom() { StartupLog.write("Room tucked (rope/×/menu)"); ropeHidden = false; visibility.hide(); presentRoom() }
     /// Clicking elsewhere: get out of the way, but stay gone if you had hidden everything.
-    private func dismissRoom() { StartupLog.write("Room tucked (click elsewhere)"); visibility.hide(); presentRoom() }
+    private func dismissRoom() {
+        visibility.collapse()
+        guard !visibility.isExpanded else { return }   // a cat still needs you: stay put
+        StartupLog.write("Room tucked (click elsewhere)")
+        presentRoom()
+    }
 
     /// The paw always gets you back: it undoes "hide completely" and opens the room.
     @objc private func pawClicked() {
