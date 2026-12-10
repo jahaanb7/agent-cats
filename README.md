@@ -39,6 +39,7 @@ To type replies into Terminal.app, allow Agent Cats in **System Settings › Pri
 | Click a cat | Open its speech bubble |
 | Double-click a cat | Jump to its terminal |
 | Right-click a cat | Open terminal, details, end session |
+| Click the mic in a bubble | Talk to a cat. Say just "allow" or "deny" to answer a request; anything else lands in the text box to check before you send. Needs on-device speech recognition |
 | Click the paw or tug the rope | Show or tuck away the room |
 | Double-click the rope | Hide everything until a cat needs you |
 | **Dashboard ↗** | Usage, recent work and pending approvals |

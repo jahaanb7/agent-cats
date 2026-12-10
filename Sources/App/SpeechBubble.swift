@@ -79,6 +79,31 @@ final class BubbleModel: ObservableObject {
     var onEndSession: (() -> Void)?
     var onUnqueue: ((Int) -> Void)?
     var onSendQueuedNow: (() -> Void)?
+
+    /// Push-to-talk. Live words fill the text box; when you stop, a bare "allow" or "deny" presses
+    /// that button, and anything else stays in the box for you to check before sending.
+    let dictation = Dictation()
+    private var dictationBase = ""
+    private var dictationToken: String?
+
+    init() {
+        dictation.onText = { [weak self] t in
+            guard let self else { return }
+            self.draft = self.dictationBase.isEmpty ? t : self.dictationBase + " " + t
+        }
+        dictation.onFinish = { [weak self] t in
+            guard let self else { return }
+            if let c = VoiceCommand.match(t, in: self.speech?.choices ?? [], startedOn: self.dictationToken, current: self.speech?.token), self.status != .sending, self.status != .sent {
+                self.draft = self.dictationBase
+                self.onChoice?(c)
+            }
+        }
+    }
+
+    func toggleDictation() {
+        if !dictation.isListening { dictationBase = draft.trimmingCharacters(in: .whitespaces); dictationToken = speech?.token }
+        dictation.toggle()
+    }
 }
 
 /// Speech-bubble outline with a small tail pointing at the cat.
@@ -227,6 +252,7 @@ struct BubbleView: View {
                 if !model.attachments.isEmpty { attachmentChips }
                 HStack(spacing: 6) {
                     attachMenu
+                    micButton
                     TextField(speech.placeholder, text: $model.draft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
@@ -256,7 +282,11 @@ struct BubbleView: View {
 
     @ViewBuilder private var statusLine: some View {
         switch model.status {
-        case .idle: EmptyView()
+        case .idle:
+            if case .denied(let why) = model.dictation.state {
+                Label(why, systemImage: "mic.slash.fill").font(.system(size: 11)).foregroundStyle(Palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .sending: Label("Sending…", systemImage: "ellipsis").font(.system(size: 11)).foregroundStyle(Palette.soft)
         case .sent:
             Label("Got it — passing that along!", systemImage: "pawprint.fill")
@@ -341,6 +371,11 @@ struct BubbleView: View {
         .disabled(model.status == .sending)
         .help("Attach files or a screenshot. You can also drop files on the bubble.")
         .accessibilityLabel("Attach files or a screenshot")
+    }
+
+    /// Mic: tap to talk, tap again to stop. Say just "allow" or "deny" to press those buttons.
+    private var micButton: some View {
+        MicButton(dictation: model.dictation, disabled: model.status == .sending) { model.toggleDictation() }
     }
 
     private var attachmentChips: some View {
@@ -498,5 +533,30 @@ enum Attachments {
             let date = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if date < cutoff { try? fm.removeItem(at: f) }
         }
+    }
+}
+
+
+private struct MicButton: View {
+    @ObservedObject var dictation: Dictation
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: dictation.isListening ? "mic.fill" : "mic")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(dictation.isListening ? Palette.red : Palette.soft)
+                .frame(width: 22, height: 26)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(helpText)
+        .accessibilityLabel(dictation.isListening ? "Stop listening" : "Talk to the cat")
+    }
+
+    private var helpText: String {
+        if case .denied(let why) = dictation.state { return why }
+        return dictation.isListening ? "Listening. Click to stop." : "Talk to the cat. Say just \u{201C}allow\u{201D} or \u{201C}deny\u{201D} to answer a request."
     }
 }

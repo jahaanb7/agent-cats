@@ -134,6 +134,7 @@ final class BubbleController {
         if let id = sessionID, !dismissed, model.speech?.needsAnswer == true, model.status != .sent {
             spoken[id] = nil
         }
+        model.dictation.cancel()
         pendingClose?.cancel(); pendingClose = nil
         if release, let id = sessionID { releaseHook(id) }
         saveDraft()
@@ -159,6 +160,7 @@ final class BubbleController {
         guard let entry = entries[id], env.catRect(id) != nil else { return }
         pendingClose?.cancel(); pendingClose = nil
         if sessionID != id {
+            model.dictation.cancel()
             saveDraft()
             let d = drafts[id]
             model.draft = d?.text ?? ""; model.attachments = d?.files ?? []

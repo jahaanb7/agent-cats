@@ -22,6 +22,10 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Agent Cats listens when you click the mic so you can talk to a cat. Nothing is recorded or sent anywhere.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Agent Cats turns what you say into text for your cat. It uses on-device recognition when your Mac supports it.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Agent Cats switches to the terminal tab of a session and types the replies you give its cat.</string>
 	<key>NSHighResolutionCapable</key>

@@ -9,7 +9,7 @@ enum SelfTest {
 
     static func run() -> Bool {
         hooks(); claudeLog(); codexLog(); timing(); layout(); keys(); installer(); approvals(); visibility(); speech()
-        summaries(); approvalHolding(); workHistory(); queueing(); styling()
+        summaries(); approvalHolding(); workHistory(); queueing(); styling(); voice()
         print("\(passes) passed, \(failures) failed")
         return failures == 0
     }
@@ -522,5 +522,17 @@ enum SelfTest {
         check(q.list("gone").isEmpty, "queues of ended sessions are dropped")
         for i in 0..<MessageQueue.limit { _ = q.add("m\(i)", to: "Q1") }
         check(q.add("one too many", to: "Q1") == nil, "queue is capped")
+    }
+
+    static func voice() {
+        let ch: [Speech.Choice] = [.init(label: "Allow", reply: .hook(allow: true)), .init(label: "Deny", reply: .hook(allow: false)), .init(label: "In terminal", reply: .handoff)]
+        check(VoiceCommand.match("Allow.", in: ch, startedOn: "T1", current: "T1")?.label == "Allow", "voice: 'Allow.' presses Allow")
+        check(VoiceCommand.match("  deny it ", in: ch, startedOn: "T1", current: "T1")?.label == "Deny", "voice: 'deny it' presses Deny")
+        check(VoiceCommand.match("Don\u{2019}t allow", in: ch, startedOn: "T1", current: "T1")?.label == "Deny", "voice: curly apostrophe still denies")
+        check(VoiceCommand.match("please allow the build to run", in: ch, startedOn: "T1", current: "T1") == nil, "voice: a sentence is not a command")
+        check(VoiceCommand.match("allow and delete everything", in: ch, startedOn: "T1", current: "T1") == nil, "voice: allow plus extra words is not a command")
+        check(VoiceCommand.match("allow", in: ch, startedOn: "T1", current: "T2") == nil, "voice: a new request arrived while talking, so nothing is pressed")
+        check(VoiceCommand.match("allow", in: ch, startedOn: nil, current: nil) == nil, "voice: no token, no press")
+        check(VoiceCommand.match("allow", in: [], startedOn: "T1", current: "T1") == nil, "voice: no buttons, no command")
     }
 }

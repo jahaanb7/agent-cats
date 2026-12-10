@@ -20,7 +20,10 @@ cp "$BUILD_DIR/agentcats-hook" "$APP/Contents/MacOS/agentcats-hook"
 # changes every build and silently voids the grant, so pin it to the bundle identifier instead.
 # Set SIGN_IDENTITY to a real certificate (e.g. "Developer ID Application: …") to use that.
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
-  codesign --force --options runtime --sign "$SIGN_IDENTITY" "$APP"
+  # Hardened runtime blocks the microphone unless this entitlement is present (voice replies).
+  ENTITLEMENTS="$BUILD_DIR/entitlements.plist"
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>' > "$ENTITLEMENTS"
+  codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY" "$APP"
 else
   codesign --force --sign - -r='designated => identifier "local.agentcats.app"' "$APP"
 fi
