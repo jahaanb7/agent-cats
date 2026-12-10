@@ -131,13 +131,15 @@ public enum HookParser {
 // MARK: - Claude Code transcripts (~/.claude/projects/<slug>/<session>.jsonl)
 
 public final class ClaudeTranscriptParser {
+    /// Used for lines with no timestamp while replaying an old file (its modified time, not "now").
+    public var missingTime: Date?
     private var seenMessageIds = Set<String>()
     public init() {}
 
     public func parse(line: Substring, fallbackSession: String) -> [AgentEvent] {
         guard let o = jsonObject(line) else { return [] }
         let sid = (o["sessionId"] as? String) ?? (o["session_id"] as? String) ?? fallbackSession
-        let time = parseDate(o["timestamp"]) ?? Date()
+        let time = parseDate(o["timestamp"]) ?? missingTime ?? Date()
         let type = o["type"] as? String ?? ""
         func ev(_ k: AgentEvent.Kind) -> AgentEvent {
             var e = AgentEvent(agent: .claude, sessionId: sid, kind: k, source: .log, time: time)
@@ -228,11 +230,12 @@ public final class ClaudeTranscriptParser {
 // MARK: - Codex rollouts (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl)
 
 public final class CodexRolloutParser {
+    public var missingTime: Date?
     public init() {}
 
     public func parse(line: Substring, fallbackSession: String) -> [AgentEvent] {
         guard let o = jsonObject(line) else { return [] }
-        let time = parseDate(o["timestamp"]) ?? Date()
+        let time = parseDate(o["timestamp"]) ?? missingTime ?? Date()
         let type = o["type"] as? String ?? ""
         let p = o["payload"] as? [String: Any] ?? [:]
         let sid = (type == "session_meta" ? (p["id"] as? String) ?? (p["session_id"] as? String) : nil) ?? fallbackSession

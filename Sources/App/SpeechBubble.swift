@@ -66,6 +66,9 @@ final class BubbleModel: ObservableObject {
     let anim = BubbleAnim()
     var reduceMotion = false
     var focusField = false
+    /// The moment (Speech token) whose files the cat already opened, and their names for the note.
+    @Published var openedToken: String?
+    var openedNames: [String] = []
 
     var onChoice: ((Speech.Choice) -> Void)?
     var onNext: (() -> Void)?
@@ -96,6 +99,13 @@ final class BubbleModel: ObservableObject {
             if let c = VoiceCommand.match(t, in: self.speech?.choices ?? [], startedOn: self.dictationToken, current: self.speech?.token), self.status != .sending, self.status != .sent {
                 self.draft = self.dictationBase
                 self.onChoice?(c)
+                return
+            }
+            // Not a button command: send what you said, unless the cat moved on to a different request.
+            let text = self.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty, !text.isEmpty, self.dictationToken == self.speech?.token, self.speech?.textReply != nil,
+               self.status != .sending, self.status != .sent {
+                self.onSendText?(text)
             }
         }
     }
@@ -143,7 +153,7 @@ struct BubbleShape: Shape {
     }
 }
 
-private enum Palette {
+enum Palette {
     static let paper = Color(red: 0.98, green: 0.95, blue: 0.88)
     static let ink = Color(red: 0.20, green: 0.22, blue: 0.17)
     static let line = Color(red: 0.29, green: 0.31, blue: 0.24)
@@ -187,7 +197,7 @@ struct BubbleView: View {
                 }
                 .environment(\.colorScheme, .light)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("\(model.cat) says: \(speech.headline). \(speech.text)")
+                .accessibilityLabel("\(model.cat) says: \(speech.headline). \(speech.text) \(speech.points.joined(separator: ". ")) \(speech.need.map { "I need from you: " + $0 } ?? "")")
         }
     }
 
@@ -222,6 +232,15 @@ struct BubbleView: View {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.soft)
                 }.buttonStyle(.plain).help("Close (Esc)").accessibilityLabel("Close bubble")
             }
+            if model.openedToken == speech.token, !model.openedNames.isEmpty {
+                Label("Opened \(model.openedNames.joined(separator: ", ")) for you", systemImage: "doc.text.magnifyingglass")
+                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Palette.green)
+                    .lineLimit(2)
+            }
+            if let lead = speech.lead, !lead.isEmpty {
+                Text(lead).font(.system(size: 11.5)).foregroundStyle(Palette.soft)
+                    .fixedSize(horizontal: false, vertical: true).lineLimit(3).textSelection(.enabled)
+            }
             // Typewriter text; the full text reserves the space so the bubble doesn't grow while typing.
             ZStack(alignment: .topLeading) {
                 Text(speech.text).opacity(0)
@@ -233,6 +252,27 @@ struct BubbleView: View {
             .lineLimit(9)
             .textSelection(.enabled)
             .onTapGesture { anim.shown = speech.text.count }
+
+            if !speech.points.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(speech.points.enumerated()), id: \.offset) { _, p in
+                        HStack(alignment: .top, spacing: 6) {
+                            Rectangle().fill(Palette.green).frame(width: 4, height: 4).padding(.top, 5)
+                            Text(p).font(.system(size: 11.5)).foregroundStyle(Palette.ink.opacity(0.88))
+                                .fixedSize(horizontal: false, vertical: true).lineLimit(2)
+                        }
+                    }
+                }.textSelection(.enabled)
+            }
+            if let need = speech.need, !need.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("I NEED FROM YOU").font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(Palette.orange)
+                    Text(need).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true).lineLimit(4).textSelection(.enabled)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Palette.orange.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 7))
+            }
 
             if let detail = speech.detail, !detail.isEmpty {
                 Text(detail)
@@ -557,6 +597,6 @@ private struct MicButton: View {
 
     private var helpText: String {
         if case .denied(let why) = dictation.state { return why }
-        return dictation.isListening ? "Listening. Click to stop." : "Talk to the cat. Say just \u{201C}allow\u{201D} or \u{201C}deny\u{201D} to answer a request."
+        return dictation.isListening ? "Listening. Click to stop." : "Talk to the cat. It sends when you stop talking. Say just \u{201C}allow\u{201D} or \u{201C}deny\u{201D} to answer a request."
     }
 }

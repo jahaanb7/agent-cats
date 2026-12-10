@@ -53,6 +53,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastDrawn: [String] = []
     private var entries: [CatTreeView.Entry] = []
     private var bubble: BubbleController!
+    private var control: ControlServer!
+    private var museOn: Bool {
+        get { UserDefaults.standard.object(forKey: "muse.on") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "muse.on") }
+    }
+    private var museMayAnswer: Bool {
+        get { UserDefaults.standard.object(forKey: "muse.answer") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "muse.answer") }
+    }
+    private var shareRoot: URL? {
+        get {
+            if let p = UserDefaults.standard.string(forKey: "muse.root") { return URL(fileURLWithPath: p) }
+            let guess = NSHomeDirectory() + "/Claude/Projects/AgentCats"
+            return FileManager.default.fileExists(atPath: guess) ? URL(fileURLWithPath: guess) : nil
+        }
+        set { UserDefaults.standard.set(newValue?.path, forKey: "muse.root") }
+    }
     private var roomShownExpanded = false
     private var collapsing = false
     private var presentGen = 0
@@ -102,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
             chime: { [weak self] in self?.chime() },
             queued: { [weak self] counts in self?.tree.setQueued(counts) }))
+        control = ControlServer(backend: museBackend())
+        if museOn { control.start() }
         tree.onCatClick = { [weak self] s in self?.bubble.click(s) }
         tree.onCatDoubleClick = { [weak self] s in self?.bubble.doubleClick(s) }
         tree.onCatRightClick = { [weak self] s, e in self?.showCatMenu(s, e) }
@@ -376,7 +395,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboard.show(session: needingAttention)
     }
 
-    private func showMenu(_ e: NSEvent) { NSMenu.popUpContextMenu(generalMenu(), with: e, for: tree) }
+    /// What the Muse connector can see and do. Runs on the connector's queue, so UI state is read on main.
+    private func museBackend() -> ControlBackend {
+        func onMain<T>(_ f: () -> T) -> T { Thread.isMainThread ? f() : DispatchQueue.main.sync(execute: f) }
+        return ControlBackend(
+            cats: { [weak self] in onMain {
+                guard let self else { return [] }
+                let q = self.bubble.queuedCounts
+                return self.entries.map { e in
+                    ["name": e.cat, "agent": e.session.agent.rawValue, "project": e.session.project,
+                     "state": e.session.state.displayLabel, "queued_messages": q[e.session.id] ?? 0,
+                     "needs_you": e.session.wantsYou] as [String: Any]
+                } } },
+            requests: { [weak self] in onMain {
+                guard let self else { return [] }
+                return self.dashboard.model.approvals.map { a in
+                    let cat = self.entries.first { $0.session.id == a.sessionID }?.cat ?? "?"
+                    return ["request_id": a.id, "cat": cat, "wants_to": a.ask, "detail": a.detail] as [String: Any]
+                } } },
+            answer: { [weak self] id, allow, done in DispatchQueue.main.async {
+                guard let self else { done("Agent Cats is closing."); return }
+                guard self.dashboard.model.approvals.contains(where: { $0.id == id }) else { done("That request isn't waiting any more."); return }
+                StartupLog.write("Muse answered request \(id.prefix(8)): \(allow ? "allow" : "deny")")
+                self.resolveApproval(id, allow ? .allow : .deny, message: nil) { ok in done(ok ? (allow ? "Allowed." : "Denied.") : "It had already expired.") }
+            } },
+            queue: { [weak self] cat, text in onMain {
+                guard let self, let e = self.entries.first(where: { $0.cat.caseInsensitiveCompare(cat) == .orderedSame }) else {
+                    return "No cat named \(cat). Use list_cats to see the names."
+                }
+                return self.bubble.enqueueExternal(text, to: e.session.id)
+            } },
+            canAnswer: { [weak self] in self?.museMayAnswer ?? false },
+            shareRoot: { [weak self] in self?.shareRoot })
+    }
+
+    @objc private func toggleAutoOpen() { Opener.autoOpenEnabled.toggle() }
+    @objc private func toggleMuse() {
+        museOn.toggle()
+        if museOn { if !control.start() { museOn = false } } else { control.stop() }
+    }
+    @objc private func toggleMuseAnswer() { museMayAnswer.toggle() }
+    @objc private func chooseShareRoot() {
+        NSApp.activate(ignoringOtherApps: true)
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
+        p.prompt = "Share with Muse (read-only)"
+        if let r = shareRoot { p.directoryURL = r }
+        if p.runModal() == .OK { shareRoot = p.url }
+    }
+    @objc private func copyMuseLink() {
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(control.url, forType: .string)
+    }
+
+    private func showMenu(_ e: NSEvent) {
+        let m = generalMenu(); ThemedMenu.theme(m)
+        NSMenu.popUpContextMenu(m, with: e, for: tree)
+    }
 
     private func generalMenu() -> NSMenu {
         let m = NSMenu()
@@ -390,16 +464,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         open.target = self
         m.addItem(open)
         m.addItem(.separator())
-        let gone = NSMenuItem(title: "Hide completely (double-click rope or ×)", action: #selector(hideCompletely), keyEquivalent: "")
+        let gone = NSMenuItem(title: "Hide completely", action: #selector(hideCompletely), keyEquivalent: "")
         gone.target = self
         gone.toolTip = "Even the rope disappears. A cat that needs you still pops up. Click the paw to bring it back."
         m.addItem(gone)
+        let autoOpen = NSMenuItem(title: "Cats open files for me", action: #selector(toggleAutoOpen), keyEquivalent: "")
+        autoOpen.target = self; autoOpen.state = Opener.autoOpenEnabled ? .on : .off
+        m.addItem(autoOpen)
         let sound = NSMenuItem(title: "Play a sound when a cat asks", action: #selector(toggleSound), keyEquivalent: "")
         sound.target = self; sound.state = soundOn ? .on : .off
         m.addItem(sound)
         let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self; login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         m.addItem(login)
+        m.addItem(.separator())
+        let muse = NSMenuItem(title: "Connect Muse", action: #selector(toggleMuse), keyEquivalent: "")
+        muse.target = self; muse.state = museOn ? .on : .off
+        m.addItem(muse)
+        if museOn {
+            let link = NSMenuItem(title: "Copy Muse connector link", action: #selector(copyMuseLink), keyEquivalent: "")
+            link.target = self; m.addItem(link)
+            let ans = NSMenuItem(title: "Let Muse answer requests", action: #selector(toggleMuseAnswer), keyEquivalent: "")
+            ans.target = self; ans.state = museMayAnswer ? .on : .off; m.addItem(ans)
+            let folder = NSMenuItem(title: "Shared folder: \(shareRoot?.lastPathComponent ?? "none")…", action: #selector(chooseShareRoot), keyEquivalent: "")
+            folder.target = self; m.addItem(folder)
+        }
         m.addItem(.separator())
         dashboard.model.refreshHookStatus()
         if dashboard.model.hooksReady == true {
@@ -441,9 +530,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             m.addItem(CallbackItem("End session…") { SessionEnder.confirmAndEnd(s, cat: cat) })
         }
         m.addItem(.separator())
-        let more = NSMenuItem(title: "Agent Cats", action: nil, keyEquivalent: "")
-        more.submenu = generalMenu()
-        m.addItem(more)
+        // Themed rows can't open submenus, so the general items follow inline.
+        let general = generalMenu()
+        for it in general.items { general.removeItem(it); m.addItem(it) }
+        ThemedMenu.theme(m)
         NSMenu.popUpContextMenu(m, with: e, for: tree)
     }
 

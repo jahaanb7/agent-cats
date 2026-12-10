@@ -11,7 +11,7 @@ They tell you what they need in one sentence. You answer from the bubble. No win
 - **Answer questions** with one click, or type a reply and attach files and screenshots.
 - **See what got done.** The dashboard shows each task, the files changed, the commands run and the result.
 - **Jump or stop.** Double-click a cat to open its terminal. Right-click › End session to stop it.
-- **Private.** Everything stays on your Mac. No network calls.
+- **Private.** Everything stays on your Mac. No internet calls. The optional Muse connector (off by default) listens on `127.0.0.1` only, behind a secret link.
 
 ## Install
 
@@ -47,6 +47,10 @@ To type replies into Terminal.app, allow Agent Cats in **System Settings › Pri
 | Menu › **Take the tour** | Replay the first-run walkthrough |
 
 <p align="center"><img src="docs/images/bubbles.png" alt="Speech bubbles" width="640"></p>
+
+## Muse (optional)
+
+Right-click › **Connect Muse** starts a local connector on `127.0.0.1:47831`. **Copy Muse connector link** gives the secret URL to paste into Muse's connector settings. Muse can then list your cats, queue a message for a cat and read one shared folder (read-only, secrets and `.git` blocked). It can answer approval requests only after you turn on **Let Muse answer requests**, which is off by default. Whether Muse's current build accepts a local connector link is untested here.
 
 ## Uninstall
 

@@ -9,7 +9,7 @@ enum SelfTest {
 
     static func run() -> Bool {
         hooks(); claudeLog(); codexLog(); timing(); layout(); keys(); installer(); approvals(); visibility(); speech()
-        summaries(); approvalHolding(); workHistory(); queueing(); styling(); voice()
+        summaries(); approvalHolding(); workHistory(); queueing(); styling(); voice(); connector(); staleCats(); richSpeech()
         print("\(passes) passed, \(failures) failed")
         return failures == 0
     }
@@ -535,4 +535,123 @@ enum SelfTest {
         check(VoiceCommand.match("allow", in: ch, startedOn: nil, current: nil) == nil, "voice: no token, no press")
         check(VoiceCommand.match("allow", in: [], startedOn: "T1", current: "T1") == nil, "voice: no buttons, no command")
     }
+
+    static func connector() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("ac-share-\(UUID().uuidString)")
+        let root = tmp.appendingPathComponent("share"), out = tmp.appendingPathComponent("outside")
+        try? fm.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: out, withIntermediateDirectories: true)
+        try? "hello".write(to: root.appendingPathComponent("src/a.txt"), atomically: true, encoding: .utf8)
+        try? "SECRET".write(to: out.appendingPathComponent("s.txt"), atomically: true, encoding: .utf8)
+        try? "KEY=1".write(to: root.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        try? fm.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: out)
+        defer { try? fm.removeItem(at: tmp) }
+        check(SharedFiles.read("src/a.txt", in: root) == "hello", "share: reads a file inside the folder")
+        check(SharedFiles.read("../outside/s.txt", in: root).hasPrefix("Not allowed"), "share: ../ escape refused")
+        check(SharedFiles.read("link/s.txt", in: root).hasPrefix("Not allowed"), "share: symlink escape refused")
+        check(SharedFiles.read(".env", in: root).hasPrefix("Not allowed"), "share: .env refused")
+        check(!SharedFiles.list("", in: root).contains(".env"), "share: listing hides dotfiles")
+        check(SharedFiles.read("/etc/passwd", in: root).hasPrefix("Not allowed") || SharedFiles.read("/etc/passwd", in: root) == "Can't open that file.", "share: absolute path stays inside")
+
+        var allowed = false, answered: [String] = [], queued: [String] = []
+        let backend = ControlBackend(cats: { [["name": "Miso"]] }, requests: { [["request_id": "R1"]] },
+            answer: { id, allow, done in answered.append("\(id):\(allow)"); done("ok") },
+            queue: { cat, text in queued.append("\(cat):\(text)"); return "Queued." },
+            canAnswer: { allowed }, shareRoot: { root })
+        let rpc = ControlRPC(backend: backend, token: "tok")
+        func req(_ path: String, host: String = "127.0.0.1:47831", headers: [String: String] = [:]) -> ControlHTTP.Request {
+            var h = ["host": host]; for (k, v) in headers { h[k] = v }
+            return .init(method: "POST", path: path, headers: h, body: Data())
+        }
+        check(rpc.authorize(req("/mcp/tok")) == nil, "connector: right link accepted")
+        check(rpc.authorize(req("/mcp/nope")) == 401, "connector: wrong link refused")
+        check(rpc.authorize(req("/mcp/tok", headers: ["origin": "https://evil.example"])) == 403, "connector: browser origin refused")
+        check(rpc.authorize(req("/mcp/tok", host: "evil.example")) == 403, "connector: foreign host header refused")
+        check(rpc.authorize(req("/mcp", headers: ["authorization": "Bearer tok"])) == nil, "connector: bearer token accepted")
+
+        func rpcCall(_ json: String) -> [String: Any]? {
+            var result: [String: Any]?
+            rpc.handle(Data(json.utf8)) { d in result = d.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } }
+            return result
+        }
+        check(rpcCall(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)?["result"] != nil, "connector: initialize answers")
+        check(rpcCall(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) == nil, "connector: notification gets no body")
+        let tools = ((rpcCall(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+        check(tools.count == 6, "connector: six tools listed")
+        let refused = rpcCall(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_request","arguments":{"request_id":"R1","decision":"allow"}}}"#)
+        check(answered.isEmpty && ((refused?["result"] as? [String: Any])?["isError"] as? Bool) == true, "connector: cannot answer until the user turns it on")
+        allowed = true
+        _ = rpcCall(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"answer_request","arguments":{"request_id":"R1","decision":"deny"}}}"#)
+        check(answered == ["R1:false"], "connector: answers once the user allowed it")
+        _ = rpcCall(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"queue_message","arguments":{"cat":"Miso","text":"then add tests"}}}"#)
+        check(queued == ["Miso:then add tests"], "connector: queues a message for a cat")
+        switch ControlHTTP.parse(Data("POST /mcp/tok HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nab".utf8)) {
+        case .incomplete: check(true, "connector: waits for the rest of the body")
+        default: check(false, "connector: waits for the rest of the body")
+        }
+    }
+
+    static func staleCats() {
+        let store = SessionStore(); let now = Date()
+        func session(_ id: String, ago: TimeInterval, kind: AgentEvent.Kind = .prompt) {
+            var e = AgentEvent(agent: .claude, sessionId: id, kind: kind, source: .log, time: now.addingTimeInterval(-ago))
+            e.cwd = "/tmp/\(id)"; store.apply(e)
+        }
+        session("old", ago: 3600); session("fresh", ago: 30)
+        store.tick(now: now) { _ in nil }
+        check(store.sessions["old"] == nil, "cats: a finished background run with no process is dropped")
+        check(store.sessions["fresh"] != nil, "cats: a just-active session stays")
+        session("asking", ago: 3600, kind: .permission)
+        store.tick(now: now) { _ in nil }
+        check(store.sessions["asking"] != nil, "cats: a cat that needs you is never dropped for being quiet")
+    }
+
+    static func richSpeech() {
+        let msg = """
+        I rendered three pixel mockups. Open `/private/tmp/art/options.png` to compare them.
+
+        - **A, Phosphor desk:** each cat sits at a tiny CRT and the screen shows its state.
+        - **B, Riso stickers:** cats as die-cut stickers on a cyan ground.
+        - **C, Night ledge:** cats on a rooftop under a radio dish.
+        - **D, Plain:** the current look with new colours.
+
+        Which one should I build?
+        """
+        let d = Summary.digest(msg)
+        check(d.lead == "I rendered three pixel mockups.", "digest: lead is the first real sentence")
+        check(d.need == "Which one should I build?", "digest: the ask is the last question")
+        check(d.points.count == 3 && d.points.first?.hasPrefix("A, Phosphor") == true && d.points.last?.hasPrefix("D, Plain") == true,
+              "digest: points are spread across the whole list (first, middle, last)")
+        let plain = Summary.digest("Tests pass now. I fixed the parser and the build is clean. 12 files changed. Let me know if you want it committed.")
+        check(plain.need == "Let me know if you want it committed.", "digest: a request without a question mark is still found")
+        check(plain.points.contains { $0.contains("12 files") }, "digest: result sentences become points when there is no list")
+
+        let t = OpenTargets.find(in: msg, cwd: "/Users/x/proj", home: "/Users/x", exists: { $0 == "/private/tmp/art/options.png" })
+        check(t.count == 1 && t[0].auto && t[0].name == "options.png", "open: a path the reply asks you to open is opened automatically")
+        let quiet = OpenTargets.find(in: "The log is at /Users/x/out/run.log now.", cwd: "", home: "/Users/x", exists: { _ in true })
+        check(quiet.count == 1 && !quiet[0].auto, "open: no 'open/see' wording means a button, not an auto-open")
+        let rel = OpenTargets.find(in: "Please look at `docs/images/logo.png`.", cwd: "/Users/x/proj", home: "/Users/x", exists: { $0 == "/Users/x/proj/docs/images/logo.png" })
+        check(rel.first?.path == "/Users/x/proj/docs/images/logo.png" && rel.first?.auto == true, "open: a relative path resolves against the session folder")
+        check(OpenTargets.find(in: "open /Users/x/ghost.png", cwd: "", home: "/Users/x", exists: { _ in false }).isEmpty, "open: files that don't exist are ignored")
+        check(OpenTargets.find(in: "please run /Users/x/bin/setup.sh", cwd: "", home: "/Users/x", exists: { _ in true }).isEmpty, "open: scripts are never offered")
+        let sys = OpenTargets.find(in: "open /etc/hosts.png", cwd: "", home: "/Users/x", exists: { _ in true })
+        check(sys.first?.auto == false, "open: files outside your home and /tmp are never auto-opened")
+        let hidden = OpenTargets.find(in: "open /Users/x/.ssh/shot.png", cwd: "", home: "/Users/x", exists: { _ in true })
+        check(hidden.first?.auto == false, "open: hidden or secret folders are never auto-opened")
+        let url = OpenTargets.find(in: "See https://example.com/page for details.", cwd: "", home: "/Users/x", exists: { _ in false })
+        check(url.count == 1 && url[0].isURL && !url[0].auto, "open: links get a button, never an auto-open")
+
+        Speech.fileExists = { $0 == "/private/tmp/art/options.png" }
+        defer { Speech.fileExists = { FileManager.default.fileExists(atPath: $0) } }
+        var s = Session(id: "R1", agent: .claude, at: Date()); s.cwd = "/Users/x/proj"; s.state = .done; s.lastMessage = msg
+        let sp = Speech.make(s, hookPending: false)
+        check(sp.mood == .question && sp.text == "Which one should I build?", "speech: the bubble leads with the question")
+        check(sp.lead == "I rendered three pixel mockups." && sp.points.count == 3, "speech: context and findings come along")
+        check(sp.autoOpen == ["/private/tmp/art/options.png"], "speech: the file to open is carried on the bubble")
+        check(sp.choices.contains { $0.reply == .open("/private/tmp/art/options.png") }, "speech: an Open button is offered too")
+    }
 }
+
+
+

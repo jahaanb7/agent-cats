@@ -11,6 +11,7 @@ func session(_ state: CatState, _ configure: (inout Session) -> Void = { _ in })
 let cases: [(String, Speech)] = [
     ("Mochi", Speech.make(session(.question) { $0.question = AgentQuestion(text: "Which database should we use for the sessions table?", options: ["Postgres", "SQLite", "Keep JSON files"]) }, hookPending: false)),
     ("Biscuit", Speech.make(session(.permission) { $0.activity = "Bash rm -rf build && make" }, hookPending: true)),
+    ("Clementine", Speech.make(session(.done) { $0.cwd = "/tmp"; $0.lastMessage = "I rendered three pixel mockups of the new look. Open `/tmp/agentcats-preview-options.png` to compare them.\n\n- **A, Phosphor desk:** each cat sits at a tiny CRT and its screen shows the state.\n- **B, Riso stickers:** cats as die-cut stickers on a cyan ground.\n- **C, Night ledge:** cats on a rooftop under a radio dish.\n\nWhich one should I build?" }, hookPending: false)),
     ("Pepper", Speech.make(session(.done) { $0.lastMessage = "All 113 checks pass and the bubble builds. Want me to open a PR?" }, hookPending: false)),
     ("Tofu", Speech.make(session(.error) { $0.activity = "usage limit reached" }, hookPending: false)),
     ("Miso", Speech.make(session(.working) {

@@ -18,6 +18,7 @@ public struct Speech: Equatable, Sendable {
         case handoff             // release the waiting hook so the terminal shows its own prompt
         case keys([KeyStep])     // type into the session's terminal
         case openTerminal
+        case open(String)        // open a file or link on this Mac (nothing is typed anywhere)
     }
 
     public struct Choice: Equatable, Sendable {
@@ -43,6 +44,12 @@ public struct Speech: Equatable, Sendable {
     public var token: String
     /// Small print under the sentence: the exact command or file, so you can check before allowing.
     public var detail: String? = nil
+    /// Context above the sentence, the findings under it, and what the reply asks of you.
+    public var lead: String? = nil
+    public var points: [String] = []
+    public var need: String? = nil
+    /// Files this reply points to that the cat may open on its own (full paths).
+    public var autoOpen: [String] = []
 
     public var needsAnswer: Bool { mood == .permission || mood == .question }
 
@@ -59,7 +66,8 @@ public struct Speech: Equatable, Sendable {
         sp.choices = sp.choices.filter { if case .keys = $0.reply { return false }; return true }
         if case .keys? = sp.textReply { sp.textReply = nil }
         if sp.textReply == .queue { sp.textReply = nil }
-        if sp.choices.isEmpty, sp.needsAnswer || sp.mood == .done {
+        let onlyOpeners = !sp.choices.contains { if case .open = $0.reply { return false }; return true }
+        if onlyOpeners, sp.needsAnswer || sp.mood == .done {
             sp.choices = [.init(label: "Answer in \(appName ?? "the terminal")", reply: .openTerminal, primary: true)]
         }
         return sp
@@ -121,9 +129,11 @@ public struct Speech: Equatable, Sendable {
                               placeholder: "Type your own answer…", token: token)
             }
             let text = s.lastMessage.map { Summary.ask($0) } ?? "I'm waiting for you."
-            return Speech(mood: .question, headline: "Your turn", text: text,
-                          choices: yesNo(text), textReply: .keys(prefix: []),
-                          placeholder: "Reply…", token: token)
+            var sp = Speech(mood: .question, headline: "Your turn", text: text,
+                            choices: yesNo(text), textReply: .keys(prefix: []),
+                            placeholder: "Reply…", token: token)
+            enrich(&sp, from: s)
+            return sp
 
         case .done:
             // Ending on a question means it's waiting on you: keep the bubble up until answered.
@@ -131,9 +141,11 @@ public struct Speech: Equatable, Sendable {
             // One sentence: the question it ends on, or the gist of what it finished.
             let text = s.lastMessage.map { asks ? Summary.ask($0) : Summary.firstSentence($0) }
                 ?? s.activity.map { "Finished \($0)" } ?? "All done!"
-            return Speech(mood: asks ? .question : .done, headline: asks ? "Question for you" : "All done!", text: text,
-                          choices: yesNo(text), textReply: .keys(prefix: []),
-                          placeholder: "Reply to keep going…", token: token)
+            var sp = Speech(mood: asks ? .question : .done, headline: asks ? "Question for you" : "All done!", text: text,
+                            choices: yesNo(text), textReply: .keys(prefix: []),
+                            placeholder: "Reply to keep going…", token: token)
+            enrich(&sp, from: s)
+            return sp
 
         case .error:
             // The agent is back at its prompt after an error: tell it what to do next.
@@ -158,6 +170,24 @@ public struct Speech: Equatable, Sendable {
                           choices: [], textReply: nil, placeholder: "", token: token)
         }
     }
+
+    /// Adds what the whole reply says: context, findings, what it asks of you, and the files it points to.
+    private static func enrich(_ sp: inout Speech, from s: Session) {
+        guard let msg = s.lastMessage, !msg.isEmpty else { return }
+        let d = Summary.digest(msg)
+        sp.points = d.points
+        if sp.mood == .question {
+            if !d.lead.isEmpty, d.lead != sp.text { sp.lead = d.lead }
+        } else if let need = d.need, need != sp.text { sp.need = need }
+        let targets = OpenTargets.find(in: msg, cwd: s.cwd, exists: fileExists)
+        sp.autoOpen = targets.filter(\.auto).map(\.path)
+        let buttons = targets.prefix(3).map { t in
+            Choice(label: "Open " + (t.name.count > 22 ? String(t.name.prefix(21)) + "…" : t.name), reply: .open(t.path))
+        }
+        sp.choices += buttons
+    }
+    /// Swapped in tests so Speech stays pure.
+    nonisolated(unsafe) static var fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
 
     /// "I want to run the tests." → "I’m going to run the tests." — the same sentence, underway.
     static func ongoing(_ ask: String) -> String {

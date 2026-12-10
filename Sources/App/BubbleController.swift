@@ -40,6 +40,7 @@ final class BubbleController {
     private var chimed = Set<String>()           // tokens already announced with a sound
     private var fadeGen = 0
     private var capturing = false                // a screenshot is being taken; its clicks aren't "elsewhere"
+    private var autoOpened = Set<String>()       // moments whose files were already opened
     private var outbox = MessageQueue()          // messages left for busy agents
     private var outboxNote: [String: String] = [:]   // why the last queued delivery failed, per session
     private var delivering = false
@@ -173,6 +174,13 @@ final class BubbleController {
         model.cat = entry.cat
         model.reduceMotion = env.reduceMotion()
         model.speech = speech(for: entry.session)
+        // The cat opens what it is pointing you to, once per moment, and only when it spoke up on its own.
+        if auto, Opener.autoOpenEnabled, let sp = model.speech, !sp.autoOpen.isEmpty, autoOpened.insert(sp.token).inserted {
+            sp.autoOpen.forEach(Opener.open)
+            model.openedNames = sp.autoOpen.map { ($0 as NSString).lastPathComponent }
+            model.openedToken = sp.token
+            StartupLog.write("Cat opened \(model.openedNames.joined(separator: ", "))")
+        }
         syncQueue()
         // The hint teaches double-click on your own clicks only, and goes away once you've used it.
         let hints = UserDefaults.standard.integer(forKey: "bubbleHintsShown")
@@ -528,6 +536,7 @@ final class BubbleController {
     private func perform(_ reply: Speech.Reply, text: String?) {
         guard let id = sessionID, let s = entries[id]?.session, let sp = model.speech, model.status != .sending else { return }
         if case .openTerminal = reply { openTerminal(); return }
+        if case .open(let target) = reply { Opener.open(target); return }
         // Answer only the moment you were looking at. A waiting hook request is matched by the request
         // itself, so unrelated activity in the session can't make Allow fail.
         let hookStillWaiting: Bool = { if case .hook = reply { return sp.mood == .permission && env.pendingApproval(id) != nil }; return false }()
@@ -571,7 +580,7 @@ final class BubbleController {
         case .handoff:
             guard let request = env.pendingApproval(id) else { openTerminal(); return }
             env.decide(request, .handoff, nil) { [weak self] _ in self?.openTerminal() }
-        case .openTerminal:
+        case .openTerminal, .open:
             break
         }
     }
@@ -667,6 +676,20 @@ final class BubbleController {
             syncQueue()
             return
         }
+    }
+
+    /// Counts of queued messages per session, for the connector's cat list.
+    var queuedCounts: [String: Int] { outbox.counts }
+
+    /// A message queued from outside the bubble (the Muse connector). Same queue, same delivery rules.
+    func enqueueExternal(_ text: String, to id: String) -> String {
+        guard entries[id] != nil else { return "That cat has left." }
+        guard outbox.add(text, to: id) != nil else {
+            return outbox.list(id).count >= MessageQueue.limit ? "That cat's queue is full (\(MessageQueue.limit))." : "Nothing to queue."
+        }
+        StartupLog.write("Queued a message from the connector for \(id.prefix(8))")
+        syncQueue(); deliverQueued()
+        return "Queued. It will be typed in when the cat finishes its turn."
     }
 
     func openTerminal() {

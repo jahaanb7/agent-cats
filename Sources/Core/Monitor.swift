@@ -156,10 +156,12 @@ public final class Monitor {
         let isCodex = path.hasPrefix(Paths.codexSessions)
         if !isCodex && !path.hasPrefix(Paths.claudeProjects) { return }
         tails[path] = FileTail(path: path, startAtEnd: !replay)
-        readNew(path)
+        // Replaying history: undated lines are as old as the file, not "now".
+        let stamp = replay ? (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date : nil
+        readNew(path, undatedAs: stamp)
     }
 
-    private func readNew(_ path: String) {
+    private func readNew(_ path: String, undatedAs stamp: Date? = nil) {
         guard let tail = tails[path] else { return }
         let lines = tail.readNewLines()
         guard !lines.isEmpty else { return }
@@ -170,10 +172,14 @@ public final class Monitor {
             let events: [AgentEvent]
             if isCodex {
                 let p = codexParsers[path] ?? CodexRolloutParser(); codexParsers[path] = p
+                p.missingTime = stamp
                 events = p.parse(line: line, fallbackSession: fallback)
+                p.missingTime = nil
             } else {
                 let p = claudeParsers[path] ?? ClaudeTranscriptParser(); claudeParsers[path] = p
+                p.missingTime = stamp
                 events = p.parse(line: line, fallbackSession: fallback)
+                p.missingTime = nil
             }
             for var e in events {
                 e.transcriptPath = path

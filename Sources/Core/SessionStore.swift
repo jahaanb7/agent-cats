@@ -9,7 +9,7 @@ public final class SessionStore {
         public var errorToIdle: TimeInterval = 300
         public var stalledToIdle: TimeInterval = 600     // busy with no events (e.g. interrupted, no Stop hook)
         public var goneRemoval: TimeInterval = 120
-        public var unverifiedExpiry: TimeInterval = 900  // no process match and no events for this long
+        public var unverifiedExpiry: TimeInterval = 240  // no process match and no events for this long (finished or background runs)
         public init() {}
     }
     public var timing = Timing()
@@ -178,7 +178,7 @@ public final class SessionStore {
             if s.state != .gone {
                 switch isAlive(s) {
                 case .some(false): next = .gone
-                case .none where quiet > timing.unverifiedExpiry:
+                case .none where quiet > timing.unverifiedExpiry && !s.state.needsAttention:
                     sessions[id] = nil; changed.append(id); continue
                 default: break
                 }

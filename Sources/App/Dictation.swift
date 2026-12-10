@@ -14,11 +14,12 @@ final class Dictation: ObservableObject {
     var onFinish: ((String) -> Void)?
 
     private let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer()
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var latest = ""
     private var gen = 0
+    private var silence: DispatchWorkItem?
 
     var isListening: Bool { state == .listening }
 
@@ -57,21 +58,40 @@ final class Dictation: ObservableObject {
         gen += 1; let mine = gen
         latest = ""
         request = req
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { state = .denied("No microphone found."); return }
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak req] buf, _ in req?.append(buf) }
-        do { engine.prepare(); try engine.start() } catch {
-            input.removeTap(onBus: 0); state = .denied("Couldn't start the microphone."); return
+        // A fresh engine each time: a stale one keeps the input format it saw before permission was granted.
+        var started = false
+        var lastError: NSError?
+        for attempt in 1...2 {
+            engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                StartupLog.write("Voice: input format empty (attempt \(attempt))")
+                Thread.sleep(forTimeInterval: 0.2); continue
+            }
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak req] buf, _ in req?.append(buf) }
+            engine.prepare()
+            do { try engine.start(); started = true; break } catch {
+                lastError = error as NSError
+                input.removeTap(onBus: 0)
+                StartupLog.write("Voice: engine start failed (attempt \(attempt)): \(error) mic=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) speech=\(SFSpeechRecognizer.authorizationStatus().rawValue) rate=\(format.sampleRate)")
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+        }
+        guard started else {
+            let code = lastError.map { " (error \($0.code))" } ?? ""
+            state = .denied("Couldn't start the microphone\(code). Check System Settings › Privacy & Security › Microphone, and that no other app is holding it.")
+            return
         }
         state = .listening
+        stopAfterSilence(8, mine)   // nothing said at all: give up quietly
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, mine == self.gen else { return }
                 if let result {
                     self.latest = result.bestTranscription.formattedString
                     self.onText?(self.latest)
+                    self.stopAfterSilence(1.5, mine)
                     if result.isFinal { self.finish() }
                 } else if error != nil { self.finish() }
             }
@@ -80,6 +100,14 @@ final class Dictation: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
             if self?.gen == mine, self?.isListening == true { self?.stop() }
         }
+    }
+
+    /// (Re)starts the quiet timer: that long with no new words and the recording ends by itself.
+    private func stopAfterSilence(_ seconds: TimeInterval, _ mine: Int) {
+        silence?.cancel()
+        let w = DispatchWorkItem { [weak self] in if self?.gen == mine { self?.stop() } }
+        silence = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }
 
     /// Ends the recording; the recognizer then delivers the final text.
@@ -96,6 +124,7 @@ final class Dictation: ObservableObject {
 
     private func finish() {
         guard isListening else { return }
+        silence?.cancel()
         gen += 1
         if engine.isRunning { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         task?.cancel(); task = nil; request = nil
@@ -105,6 +134,7 @@ final class Dictation: ObservableObject {
 
     /// Drop everything without delivering text (bubble closed, cat changed).
     func cancel() {
+        silence?.cancel()
         guard isListening else { state = .idle; return }
         gen += 1
         if engine.isRunning { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
