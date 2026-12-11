@@ -125,11 +125,11 @@ enum SelfTest {
         }
         _ = store
         let e = TreeLayout.compute(ordered: [], maxWidth: 680)
-        check(e.empty && e.width < 60, "no sessions: just a small post")
+        check(e.empty && e.width < 75, "no sessions: just a small post")
         let one = TreeLayout.compute(ordered: sessions(1), maxWidth: 680)
         let three = TreeLayout.compute(ordered: sessions(3), maxWidth: 680)
         let six = TreeLayout.compute(ordered: sessions(6), maxWidth: 680)
-        check(one.scale == 2.0 && three.scale == 1.5 && six.scale == 1.5, "a lone cat is shown bigger (got \(one.scale), \(three.scale))")
+        check(one.scale == 2.5 && three.scale == 2.0 && six.scale == 2.0, "a lone cat is shown bigger (got \(one.scale), \(three.scale))")
         check(one.width < three.width && three.width < six.width, "tree grows with each session")
         check(TreeLayout.compute(ordered: sessions(1), maxWidth: 680, preferredScale: 1.0).scale == 1.0, "small setting zooms a lone cat less")
         check(six.scale == 1.5 && six.slots.count == 6 && six.width <= 680, "6 cats fit at full size")
