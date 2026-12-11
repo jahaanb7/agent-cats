@@ -274,7 +274,7 @@ final class RoomBackdrop: NSView {
 
         // Rug on the floor under the toys.
         // The rug takes the floor left of the Dashboard button.
-        let rugW = max(36, min((W - 126) / 2 - 4, 150))
+        let rugW = max(36, min((W - 168) / 2 - 4, 150))
         px(4, 2, rugW, 9, c(196, 104, 70))
         px(5, 3, rugW - 2, 7, c(226, 170, 104))
         for x in stride(from: CGFloat(7), to: rugW, by: 6) { px(x, 6, 3, 1, c(196, 104, 70)) }
@@ -314,8 +314,8 @@ final class CatRoomView: NSView {
     private let backdrop = RoomBackdrop()
     private let title = NSImageView()
     private let subtitle = NSImageView()
-    private let review = StickerButton(font: .monospacedSystemFont(ofSize: 10.5, weight: .black))
-    private let tuck = StickerButton(circle: true, font: .systemFont(ofSize: 20, weight: .heavy))
+    private let review = StickerButton()
+    private let tuck = StickerButton(circle: true)
     var onDashboard: (() -> Void)?
     var onHide: (() -> Void)?
     var onHideCompletely: (() -> Void)?
@@ -339,10 +339,10 @@ final class CatRoomView: NSView {
         backdrop.addSubview(title)
         subtitle.imageScaling = .scaleNone
         backdrop.addSubview(subtitle)
-        review.setLabel("Dashboard ↗")
+        review.setLabel("Dashboard \u{2197}")
         review.target = self; review.action = #selector(openDashboard)
         backdrop.addSubview(review)
-        tuck.setLabel("×", accessibility: "Hide Agent Cats room")
+        tuck.setLabel("\u{00D7}", accessibility: "Hide Agent Cats room")
         tuck.target = self; tuck.action = #selector(hideRoom)
         tuck.toolTip = "Tuck away · double-click to hide completely"
         backdrop.addSubview(tuck)
@@ -358,10 +358,10 @@ final class CatRoomView: NSView {
         let sub = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
         if subtitleText != sub {
             subtitleText = sub
-            let img = Sticker.label(sub, font: .monospacedSystemFont(ofSize: 10, weight: .black), hPad: 7, vPad: 3, border: 2, shadow: CGSize(width: 1.5, height: 1.5))
+            let img = Sticker.label(sub, border: 2, shadow: CGSize(width: 1.5, height: 1.5))
             subtitle.image = img; subtitle.setFrameSize(img.size)
         }
-        let reviewText = attention > 0 ? "Review ↗" : "Dashboard ↗"
+        let reviewText = attention > 0 ? "Review \u{2197}" : "Dashboard \u{2197}"
         if review.title != reviewText { review.setLabel(reviewText) }
         // The room hugs its cats: room on the left for the toys, the tree on the right.
         let size = expanded ? NSSize(width: max(330, treeSize.width + 160), height: max(228, treeSize.height + 150)) : NSSize(width: 36, height: 55)

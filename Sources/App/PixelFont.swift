@@ -50,6 +50,8 @@ enum PixelFont {
         ":": [".", "#", ".", ".", ".", "#", "."],
         "/": ["....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#...."],
         " ": ["..", "..", "..", "..", "..", "..", ".."],
+        "\u{00D7}": [".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "....."],
+        "\u{2197}": [".....", ".####", "...##", "..#.#", ".#..#", "#....", "....."],
         // A little cat head: ears, eyes, nose.
         "@": ["#.....#", "##...##", "#######", "#.###.#", "#######", "###.###", ".#####."],
     ]
@@ -79,5 +81,25 @@ enum PixelFont {
             return true
         }
         return img
+    }
+
+    /// The text as a tight image, one colour, no shadow: exactly 7 pixels tall and as wide as its
+    /// letters, so a label around it can be padded evenly on every side.
+    static func plain(_ text: String, px: CGFloat, color: NSColor) -> NSImage {
+        let rows = text.uppercased().map { glyphs[$0] ?? glyphs[" "]! }
+        let cols = rows.reduce(0) { $0 + $1[0].count + 1 } - 1
+        return NSImage(size: NSSize(width: CGFloat(cols) * px, height: 7 * px), flipped: true) { _ in
+            color.setFill()
+            var x = 0
+            for g in rows {
+                for (r, line) in g.enumerated() {
+                    for (c, ch) in line.enumerated() where ch == "#" {
+                        NSRect(x: CGFloat(x + c) * px, y: CGFloat(r) * px, width: px, height: px).fill()
+                    }
+                }
+                x += g[0].count + 1
+            }
+            return true
+        }
     }
 }
