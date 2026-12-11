@@ -51,10 +51,12 @@ final class SpriteBook {
         var accessory: String? = nil
         /// A white die-cut border and a hard drop shadow, like a sticker stuck on the wall.
         var sticker = false
+        /// Border colour for a sticker that wants attention (hex); nil keeps the cream border.
+        var stickerTone: String? = nil
     }
 
     func image(_ l: Look) -> CGImage? {
-        let key = "\(l.coat)|\(l.agent)|\(l.pose)|\(l.face ?? "")|\(l.props.joined(separator: ","))|\(l.propDY)|\(l.overrides.joined(separator: ","))|\(l.grey)|\(l.accessory ?? "")|\(l.sticker)"
+        let key = "\(l.coat)|\(l.agent)|\(l.pose)|\(l.face ?? "")|\(l.props.joined(separator: ","))|\(l.propDY)|\(l.overrides.joined(separator: ","))|\(l.grey)|\(l.accessory ?? "")|\(l.sticker)|\(l.stickerTone ?? "")"
         if let c = cache[key] { return c }
         guard let pose = poses[l.pose] else { return nil }
         var pal = common
@@ -98,7 +100,7 @@ final class SpriteBook {
         }
         let img: CGImage?
         if l.sticker {
-            let (sp, sw, sh) = Self.stickerize(px, W, H, grey: l.grey)
+            let (sp, sw, sh) = Self.stickerize(px, W, H, grey: l.grey, tone: l.stickerTone)
             img = Self.makeImage(sp, sw, sh)
         } else {
             img = Self.makeImage(px, W, H)
@@ -123,7 +125,7 @@ final class SpriteBook {
 
     /// Wraps the sprite in a die-cut sticker: a 2-pixel cream-white border grown from its silhouette
     /// (rounded, not square), a thin tan rim on the outer edge, and a hard shadow down and to the right.
-    static func stickerize(_ px: [UInt32?], _ w: Int, _ h: Int, grey: Bool) -> ([UInt32?], Int, Int) {
+    static func stickerize(_ px: [UInt32?], _ w: Int, _ h: Int, grey: Bool, tone: String? = nil) -> ([UInt32?], Int, Int) {
         let pad = stickerPad, W = w + 2 * pad, H = h + 2 * pad
         var body = [Bool](repeating: false, count: W * H)
         for y in 0..<h { for x in 0..<w where (px[y * w + x] ?? 0) & 0xFF > 0 { body[(y + pad) * W + x + pad] = true } }
@@ -136,7 +138,7 @@ final class SpriteBook {
             } }
         } }
         func inside(_ m: [Bool], _ x: Int, _ y: Int) -> Bool { x >= 0 && x < W && y >= 0 && y < H && m[y * W + x] }
-        let paper = rgba(grey ? "#E9E9E9" : "#FFFDF4"), rim = rgba(grey ? "#A8A8A8" : "#BFA77C"), shade = rgba("rgba(44,27,20,0.55)")
+        let paper = rgba(grey ? "#E9E9E9" : (tone ?? "#FFFDF4")), rim = rgba(grey ? "#A8A8A8" : "#BFA77C"), shade = rgba("rgba(44,27,20,0.55)")
         var out = [UInt32?](repeating: nil, count: W * H)
         // Shadow first: the border's shape pushed 2 right and 2 down (image rows grow downward).
         for y in 0..<H { for x in 0..<W where inside(border, x - 2, y - 2) && !border[y * W + x] { out[y * W + x] = shade } }

@@ -134,7 +134,12 @@ final class CatTreeView: NSView {
         scale.duration = scale.settlingDuration
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0; fade.toValue = l.opacity; fade.duration = 0.16
-        for a in [scale, fade] as [CAAnimation] {
+        // A sticker slapped on the wall: it swings a little as it settles.
+        let tilt = CASpringAnimation(keyPath: "transform.rotation.z")
+        tilt.fromValue = -0.22; tilt.toValue = 0
+        tilt.stiffness = 210; tilt.damping = 8; tilt.mass = 0.9
+        tilt.duration = tilt.settlingDuration
+        for a in [scale, fade, tilt] as [CAAnimation] {
             a.beginTime = CACurrentMediaTime() + delay
             a.fillMode = .backwards
             l.add(a, forKey: "pop-" + ((a as? CAPropertyAnimation)?.keyPath ?? ""))
@@ -182,6 +187,12 @@ final class CatTreeView: NSView {
                                      frame: frameNo + abs(slot.sessionId.hashValue % 7),
                                      sinceState: now.timeIntervalSince(e.session.stateSince), still: reduceMotion)
             look.sticker = true
+            // The sticker's own border says how the cat is doing: it pulses orange when it needs you.
+            switch e.session.state {
+            case .permission, .question: look.stickerTone = reduceMotion || (frameNo / 3) % 2 == 0 ? "#FFC47D" : "#FFE6C2"
+            case .error: look.stickerTone = "#FFBDB3"
+            default: break
+            }
             if hovered == slot.sessionId, !reduceMotion { dy += 2 }   // a pointed-at sticker lifts off the wall
             let img = book.image(look)
             if force || (l.contents as! CGImage?) !== img { l.contents = img }
