@@ -193,9 +193,16 @@ final class RoomBackdrop: NSView {
             for r in 0..<4 { px(x + CGFloat(r) / 2, top - 4 - CGFloat(r), 5 - CGFloat(r), 1, col) }
         }
 
+        // Wall space between the skirting board and the bunting. Everything on the wall is placed inside
+        // it, centred, and left out when it does not fit, so nothing can climb into the green header.
+        let wallBottom = (Self.floorH + 16) / 2 + 3
+        let wallCeil = top - 9
+        let avail = wallCeil - wallBottom
+
         // Evening window with a moon and stars.
-        if room > 52 {
-            let wx: CGFloat = 10, wy = max(30, top - 44), ww: CGFloat = 30, wh: CGFloat = 26
+        if room > 52, avail >= 34 {
+            let wx: CGFloat = 10, ww: CGFloat = 30, wh: CGFloat = 26
+            let wy = (wallBottom + 3 + (avail - 34) / 2).rounded()
             px(wx - 2, wy - 2, ww + 4, wh + 4, c(110, 76, 56))
             px(wx, wy, ww, wh, c(62, 92, 112))
             px(wx, wy, ww, wh / 2, c(77, 117, 125))
@@ -207,21 +214,18 @@ final class RoomBackdrop: NSView {
             sprite(wx + 2, wy - 1, [".#.#.", "#####", ".###.", ".ooo.", ".ooo."], ["#": c(103, 150, 98), "o": c(196, 104, 70)])
         }
 
-        // Shelf with a pot and a stack of books.
-        if room > 96 {
-            let sx: CGFloat = 50, sy = max(32, top - 32)
+        // Shelf with a pot and a stack of books, a framed paw print above it.
+        if room > 96, avail >= 34 {
+            let sx: CGFloat = 50, sy = (wallBottom + 4 + (avail - 34) / 2).rounded()
             px(sx, sy, 34, 2, c(126, 88, 60)); px(sx + 2, sy - 3, 2, 3, c(110, 76, 56)); px(sx + 30, sy - 3, 2, 3, c(110, 76, 56))
             for (i, col) in [c(178, 92, 72), c(92, 124, 150), c(222, 186, 96)].enumerated() {
                 px(sx + 3 + CGFloat(i) * 3, sy + 2, 3, 10 - CGFloat(i), col)
             }
             sprite(sx + 18, sy + 2, ["..##..", ".#..#.", "######", "#oooo#", "#oooo#", ".####."],
                    ["#": c(120, 160, 134), "o": c(232, 196, 92)])
-            // A framed paw print above it.
             let fx = sx + 6, fy = sy + 16
-            if fy + 14 < top - 6 {
-                px(fx, fy, 14, 12, c(110, 76, 56)); px(fx + 1, fy + 1, 12, 10, c(246, 236, 210))
-                sprite(fx + 3, fy + 2, [".#.#.#.", ".......", "..###..", ".#####.", ".#####."], ["#": c(224, 122, 72)])
-            }
+            px(fx, fy, 14, 12, c(110, 76, 56)); px(fx + 1, fy + 1, 12, 10, c(246, 236, 210))
+            sprite(fx + 3, fy + 2, [".#.#.#.", ".......", "..###..", ".#####.", ".#####."], ["#": c(224, 122, 72)])
         }
 
         // Rug on the floor under the toys.
@@ -311,7 +315,7 @@ final class CatRoomView: NSView {
         subtitle.stringValue = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
         review.title = attention > 0 ? "Review ↗" : "Dashboard ↗"
         // The room hugs its cats: room on the left for the toys, the tree on the right.
-        let size = expanded ? NSSize(width: max(290, treeSize.width + 120), height: max(178, treeSize.height + 122)) : NSSize(width: 36, height: 55)
+        let size = expanded ? NSSize(width: max(330, treeSize.width + 160), height: max(228, treeSize.height + 150)) : NSSize(width: 36, height: 55)
         setFrameSize(size)
         needsLayout = true
         return size

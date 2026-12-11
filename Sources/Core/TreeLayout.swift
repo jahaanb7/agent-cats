@@ -38,7 +38,7 @@ public struct TreeLayout: Equatable {
     ///   - ordered: sessions in display order (attention first), e.g. `SessionStore.ordered`.
     ///   - maxWidth: points available for the whole tree (e.g. 45% of the screen's visible width).
     ///   - preferredScale: user's size setting; the layout only ever shrinks from it.
-    public static func compute(ordered: [Session], maxWidth: Double, preferredScale: Double = 1.5) -> TreeLayout {
+    public static func compute(ordered: [Session], maxWidth: Double, preferredScale: Double = 2.0) -> TreeLayout {
         let n = ordered.count
         let cap = preferredScale * zoom(for: n)
         let scales = Self.scales.filter { $0 <= cap + 0.001 }

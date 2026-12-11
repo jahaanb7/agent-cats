@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     private var preferredScale: Double {
-        get { UserDefaults.standard.object(forKey: "scale") as? Double ?? 1.5 }
+        get { UserDefaults.standard.object(forKey: "scale") as? Double ?? 2.0 }
         set { UserDefaults.standard.set(newValue, forKey: "scale") }
     }
     /// Gone: a double-click on the rope or × hid everything, rope included. A cat that needs you
@@ -94,6 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         StartupLog.write("Application launch delegate entered")
         UserDefaults.standard.removeObject(forKey: "ropeHidden")   // was a sticky setting in 0.3.1
+        // "Large" used to mean 1.5. Cats are bigger now: move that saved choice to the new default once.
+        if !UserDefaults.standard.bool(forKey: "scale.v2") {
+            UserDefaults.standard.set(true, forKey: "scale.v2")
+            if UserDefaults.standard.object(forKey: "scale") as? Double == 1.5 { UserDefaults.standard.removeObject(forKey: "scale") }
+        }
         guard let url = Bundle.main.url(forResource: "cats", withExtension: "json"), let book = SpriteBook(url: url) else {
             NSLog("AgentCats: missing cats.json"); NSApp.terminate(nil); return
         }
@@ -503,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .credits: NSAttributedString(string: "Your coding agents, as cats. Approve requests, answer questions and see what they did — without leaving what you're doing.")])
         })
         m.addItem(.separator())
-        for (name, v) in [("Large cats", 1.5), ("Small cats", 1.0)] {
+        for (name, v) in [("Big cats", 2.0), ("Medium cats", 1.5), ("Small cats", 1.0)] {
             let i = NSMenuItem(title: name, action: #selector(setScale(_:)), keyEquivalent: "")
             i.target = self; i.representedObject = v; i.state = preferredScale == v ? .on : .off
             m.addItem(i)
@@ -563,7 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func setScale(_ sender: NSMenuItem) {
-        preferredScale = sender.representedObject as? Double ?? 1.5
+        preferredScale = sender.representedObject as? Double ?? 2.0
         forceRefresh()
     }
 }
