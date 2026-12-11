@@ -74,8 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var collapsing = false
     private var presentGen = 0
     private lazy var chimeSound: NSSound? = {
-        let s = NSSound(named: "Pop") ?? NSSound(named: "Tink")
-        s?.volume = 0.35
+        // A generic "meow" (Meow.ogg, CC0, opengameart.org/content/meow), loud enough to notice from another window.
+        let s = Bundle.main.url(forResource: "meow", withExtension: "wav").flatMap { NSSound(contentsOf: $0, byReference: true) }
+            ?? NSSound(named: "Glass")
+        s?.volume = 0.8
         return s
     }()
 

@@ -15,6 +15,7 @@ swiftc "${FLAGS[@]}" -module-name AgentCatsApp -o "$APP/Contents/MacOS/AgentCats
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Art/cats.json "$APP/Contents/Resources/cats.json"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/meow.wav "$APP/Contents/Resources/meow.wav"
 cp "$BUILD_DIR/agentcats-hook" "$APP/Contents/MacOS/agentcats-hook"
 # macOS keys Accessibility to the designated requirement. Ad-hoc signing defaults to the cdhash, which
 # changes every build and silently voids the grant, so pin it to the bundle identifier instead.
