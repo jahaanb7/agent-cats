@@ -313,7 +313,6 @@ final class CatRoomView: NSView {
     let rope = PullCordView(frame: .zero)
     private let backdrop = RoomBackdrop()
     private let title = NSImageView()
-    private let subtitle = NSImageView()
     private let review = StickerButton()
     private let tuck = StickerButton(circle: true)
     var onDashboard: (() -> Void)?
@@ -321,7 +320,6 @@ final class CatRoomView: NSView {
     var onHideCompletely: (() -> Void)?
     private var pendingHide: DispatchWorkItem?
     private var ambient: Timer?
-    private var subtitleText = ""
     private var treeSize = NSSize.zero
     private var expanded = false
 
@@ -337,8 +335,6 @@ final class CatRoomView: NSView {
         title.imageScaling = .scaleNone
         title.setAccessibilityLabel("Agent Cats")
         backdrop.addSubview(title)
-        subtitle.imageScaling = .scaleNone
-        backdrop.addSubview(subtitle)
         review.setLabel("Dashboard \u{2197}")
         review.target = self; review.action = #selector(openDashboard)
         backdrop.addSubview(review)
@@ -355,12 +351,6 @@ final class CatRoomView: NSView {
         backdrop.isHidden = !expanded
         rope.expanded = expanded; rope.attention = attention > 0
         setAmbient(expanded && !tree.reduceMotion)
-        let sub = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
-        if subtitleText != sub {
-            subtitleText = sub
-            let img = Sticker.label(sub, border: 2, shadow: CGSize(width: 1.5, height: 1.5))
-            subtitle.image = img; subtitle.setFrameSize(img.size)
-        }
         let reviewText = attention > 0 ? "Review \u{2197}" : "Dashboard \u{2197}"
         if review.title != reviewText { review.setLabel(reviewText) }
         // The room hugs its cats: room on the left for the toys, the tree on the right.
@@ -394,8 +384,6 @@ final class CatRoomView: NSView {
         // One row: lockup, then the session count beside it, then the close button.
         let midY = h - RoomBackdrop.headerH / 2
         title.frame = NSRect(x: 4, y: (midY - titleSize.height / 2).rounded(), width: titleSize.width, height: titleSize.height)
-        let subSize = subtitle.image?.size ?? .zero
-        subtitle.frame = NSRect(x: title.frame.maxX + 2, y: (midY - subSize.height / 2).rounded(), width: subSize.width, height: subSize.height)
         tuck.frame.origin = NSPoint(x: bounds.width - tuck.frame.width - 6, y: (midY - tuck.frame.height / 2).rounded())
         tree.frame = NSRect(x: bounds.width - treeSize.width - 16, y: 40, width: treeSize.width, height: treeSize.height)
         backdrop.treeMinX = tree.frame.minX - 8

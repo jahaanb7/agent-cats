@@ -111,8 +111,8 @@ final class StickerButton: NSButton {
 
     /// Redraws the normal and pressed stickers and resizes the button to them.
     func setLabel(_ text: String, accessibility: String? = nil) {
-        let up = Sticker.label(text, px: circle ? 2 : 1.5, padX: circle ? 3 : 4, border: circle ? 2 : 2.5, circle: circle)
-        let down = Sticker.label(text, px: circle ? 2 : 1.5, padX: circle ? 3 : 4, border: circle ? 2 : 2.5, shadow: CGSize(width: 0.5, height: 0.5), circle: circle)
+        let up = Sticker.label(text, px: 1.5, padX: circle ? 2.5 : 4, border: circle ? 2 : 2.5, circle: circle)
+        let down = Sticker.label(text, px: 1.5, padX: circle ? 2.5 : 4, border: circle ? 2 : 2.5, shadow: CGSize(width: 0.5, height: 0.5), circle: circle)
         image = up
         alternateImage = down
         title = text
