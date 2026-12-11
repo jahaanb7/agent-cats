@@ -137,11 +137,15 @@ final class SpriteBook {
                 if nx >= 0, nx < W, ny >= 0, ny < H { border[ny * W + nx] = true }
             } }
         } }
+        // The cat sits on a cushion: cut the sticker flat at its feet, so the border and shadow don't
+        // cover the perch it is sitting on. (Image rows grow downward.)
+        let feet = (0..<H).last { y in (0..<W).contains { body[y * W + $0] } } ?? H - 1
+        for y in (feet + 1)..<H { for x in 0..<W { border[y * W + x] = false } }
         func inside(_ m: [Bool], _ x: Int, _ y: Int) -> Bool { x >= 0 && x < W && y >= 0 && y < H && m[y * W + x] }
         let paper = rgba(grey ? "#E9E9E9" : (tone ?? "#FFFDF4")), rim = rgba(grey ? "#A8A8A8" : "#BFA77C"), shade = rgba("rgba(44,27,20,0.55)")
         var out = [UInt32?](repeating: nil, count: W * H)
         // Shadow first: the border's shape pushed 2 right and 2 down (image rows grow downward).
-        for y in 0..<H { for x in 0..<W where inside(border, x - 2, y - 2) && !border[y * W + x] { out[y * W + x] = shade } }
+        for y in 0..<H { for x in 0..<W where y <= feet && inside(border, x - 2, y - 2) && !border[y * W + x] { out[y * W + x] = shade } }
         for y in 0..<H { for x in 0..<W where border[y * W + x] {
             let edge = !inside(border, x - 1, y) || !inside(border, x + 1, y) || !inside(border, x, y - 1) || !inside(border, x, y + 1)
             out[y * W + x] = edge ? rim : paper
