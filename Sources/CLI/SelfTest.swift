@@ -132,7 +132,7 @@ enum SelfTest {
         check(one.scale == 2.5 && three.scale == 2.0 && six.scale == 2.0, "a lone cat is shown bigger (got \(one.scale), \(three.scale))")
         check(one.width < three.width && three.width < six.width, "tree grows with each session")
         check(TreeLayout.compute(ordered: sessions(1), maxWidth: 680, preferredScale: 1.0).scale == 1.0, "small setting zooms a lone cat less")
-        check(six.scale == 1.5 && six.slots.count == 6 && six.width <= 680, "6 cats fit at full size")
+        check(six.scale == 2.0 && six.slots.count == 6 && six.width <= 680, "6 cats fit at full size")
         let many = TreeLayout.compute(ordered: sessions(30), maxWidth: 680)
         check(many.scale == 1.0 && many.width <= 680 && many.basket.isEmpty == false, "many cats: shrink to 1pt, overflow to basket (scale \(many.scale), basket \(many.basket.count))")
         check(many.slots.count + many.basket.count == 30, "no session lost")
