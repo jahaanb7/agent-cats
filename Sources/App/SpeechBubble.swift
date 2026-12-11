@@ -175,12 +175,15 @@ struct BubbleView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 12 + (model.tailOnTop ? BubbleShape.tail : 0))
                 .padding(.bottom, 12 + (model.tailOnTop ? 0 : BubbleShape.tail))
-                .frame(width: 300, alignment: .leading)
+                .frame(width: 296, alignment: .leading)   // 4pt is left clear for the sticker shadow
                 .background(
                     BubbleShape(tailOnTop: model.tailOnTop, tailX: model.tailX)
                         .fill(Palette.paper)
                         .overlay(BubbleShape(tailOnTop: model.tailOnTop, tailX: model.tailX).stroke(Palette.line, lineWidth: 2))
+                        // A sticker on the screen: a hard shadow, like the cats and the room header.
+                        .shadow(color: Color(Sticker.shadeOnWall), radius: 0, x: 3, y: 3)
                 )
+                .padding(.trailing, 4).padding(.bottom, 4)
                 .scaleEffect(anim.popped ? 1 : 0.6, anchor: UnitPoint(x: model.tailX / 300, y: model.tailOnTop ? 0 : 1))
                 .opacity(anim.popped ? 1 : 0)
                 .onAppear { start() }

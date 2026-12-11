@@ -127,6 +127,11 @@ final class PullCordView: NSView {
             NSColor.systemOrange.withAlphaComponent(0.28).setFill()
             NSBezierPath(roundedRect: knobRect.insetBy(dx: -3, dy: -3), xRadius: 8, yRadius: 8).fill()
         }
+        // A sticker on the cord: cream border and a hard shadow.
+        NSColor(srgbRed: 0.17, green: 0.11, blue: 0.08, alpha: 0.4).setFill()
+        NSBezierPath(roundedRect: knobRect.insetBy(dx: -2.5, dy: -2.5).offsetBy(dx: 1.5, dy: -1.5), xRadius: 7, yRadius: 7).fill()
+        Sticker.paper.setFill()
+        NSBezierPath(roundedRect: knobRect.insetBy(dx: -2.5, dy: -2.5), xRadius: 7, yRadius: 7).fill()
         let knob = NSBezierPath(roundedRect: knobRect, xRadius: 5, yRadius: 5)
         (attention ? NSColor.systemOrange : NSColor(srgbRed: 0.47, green: 0.62, blue: 0.52, alpha: 1)).setFill(); knob.fill()
         NSColor(srgbRed: 0.18, green: 0.27, blue: 0.23, alpha: 1).setStroke(); knob.lineWidth = 1.5; knob.stroke()
@@ -308,14 +313,15 @@ final class CatRoomView: NSView {
     let rope = PullCordView(frame: .zero)
     private let backdrop = RoomBackdrop()
     private let title = NSImageView()
-    private let subtitle = NSTextField(labelWithString: "")
-    private let review = NSButton(title: "Dashboard ↗", target: nil, action: nil)
-    private let tuck = NSButton(title: "×", target: nil, action: nil)
+    private let subtitle = NSImageView()
+    private let review = StickerButton(font: .monospacedSystemFont(ofSize: 10.5, weight: .black))
+    private let tuck = StickerButton(circle: true, font: .systemFont(ofSize: 20, weight: .heavy))
     var onDashboard: (() -> Void)?
     var onHide: (() -> Void)?
     var onHideCompletely: (() -> Void)?
     private var pendingHide: DispatchWorkItem?
     private var ambient: Timer?
+    private var subtitleText = ""
     private var treeSize = NSSize.zero
     private var expanded = false
 
@@ -327,25 +333,18 @@ final class CatRoomView: NSView {
         addSubview(backdrop)
         backdrop.addSubview(tree)
         let cream = NSColor(srgbRed: 0.96, green: 0.91, blue: 0.79, alpha: 1)
-        title.image = BrandMark.lockup(tileSize: 20, wordPx: 2, gap: 6)
+        title.image = Sticker.wrap(BrandMark.lockup(tileSize: 20, wordPx: 2, gap: 6), border: 3, key: "lockup")
         title.imageScaling = .scaleNone
         title.setAccessibilityLabel("Agent Cats")
         backdrop.addSubview(title)
-        subtitle.font = .monospacedSystemFont(ofSize: 10, weight: .semibold)
-        subtitle.textColor = cream.withAlphaComponent(0.7)
-        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.imageScaling = .scaleNone
         backdrop.addSubview(subtitle)
-        review.bezelStyle = .rounded; review.controlSize = .small
+        review.setLabel("Dashboard ↗")
         review.target = self; review.action = #selector(openDashboard)
         backdrop.addSubview(review)
-        tuck.bezelStyle = .inline; tuck.font = .systemFont(ofSize: 20)
-        tuck.contentTintColor = cream
-        tuck.attributedTitle = NSAttributedString(string: "×", attributes: [
-            .foregroundColor: cream, .font: NSFont.systemFont(ofSize: 20)
-        ])
+        tuck.setLabel("×", accessibility: "Hide Agent Cats room")
         tuck.target = self; tuck.action = #selector(hideRoom)
         tuck.toolTip = "Tuck away · double-click to hide completely"
-        tuck.setAccessibilityLabel("Hide Agent Cats room")
         backdrop.addSubview(tuck)
         addSubview(rope)
     }
@@ -356,8 +355,14 @@ final class CatRoomView: NSView {
         backdrop.isHidden = !expanded
         rope.expanded = expanded; rope.attention = attention > 0
         setAmbient(expanded && !tree.reduceMotion)
-        subtitle.stringValue = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
-        review.title = attention > 0 ? "Review ↗" : "Dashboard ↗"
+        let sub = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
+        if subtitleText != sub {
+            subtitleText = sub
+            let img = Sticker.label(sub, font: .monospacedSystemFont(ofSize: 10, weight: .black), hPad: 7, vPad: 3, border: 2, shadow: CGSize(width: 1.5, height: 1.5))
+            subtitle.image = img; subtitle.setFrameSize(img.size)
+        }
+        let reviewText = attention > 0 ? "Review ↗" : "Dashboard ↗"
+        if review.title != reviewText { review.setLabel(reviewText) }
         // The room hugs its cats: room on the left for the toys, the tree on the right.
         let size = expanded ? NSSize(width: max(330, treeSize.width + 160), height: max(228, treeSize.height + 150)) : NSSize(width: 36, height: 55)
         setFrameSize(size)
@@ -388,12 +393,13 @@ final class CatRoomView: NSView {
         let titleSize = title.image?.size ?? .zero
         // One row: lockup, then the session count beside it, then the close button.
         let midY = h - RoomBackdrop.headerH / 2
-        title.frame = NSRect(x: 10, y: (midY - titleSize.height / 2).rounded(), width: titleSize.width, height: titleSize.height)
-        subtitle.frame = NSRect(x: title.frame.maxX + 10, y: (midY - 8).rounded(), width: max(0, bounds.width - title.frame.maxX - 48), height: 14)
-        tuck.frame = NSRect(x: bounds.width - 31, y: (midY - 11).rounded(), width: 22, height: 22)
+        title.frame = NSRect(x: 4, y: (midY - titleSize.height / 2).rounded(), width: titleSize.width, height: titleSize.height)
+        let subSize = subtitle.image?.size ?? .zero
+        subtitle.frame = NSRect(x: title.frame.maxX + 2, y: (midY - subSize.height / 2).rounded(), width: subSize.width, height: subSize.height)
+        tuck.frame.origin = NSPoint(x: bounds.width - tuck.frame.width - 6, y: (midY - tuck.frame.height / 2).rounded())
         tree.frame = NSRect(x: bounds.width - treeSize.width - 16, y: 40, width: treeSize.width, height: treeSize.height)
         backdrop.treeMinX = tree.frame.minX - 8
-        review.frame = NSRect(x: bounds.width - 116, y: 9, width: 102, height: 23)
+        review.frame.origin = NSPoint(x: bounds.width - review.frame.width - 8, y: (21 - review.frame.height / 2).rounded())
     }
     // MARK: motion
 
