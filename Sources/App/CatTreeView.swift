@@ -24,6 +24,8 @@ final class CatTreeView: NSView {
     private var entries: [String: Entry] = [:]
     private var frameNo = 0
     private var queuedCounts: [String: Int] = [:]
+    private var hovered: String?
+    private var hoverArea: NSTrackingArea?
 
     init(book: SpriteBook) {
         self.book = book
@@ -154,8 +156,9 @@ final class CatTreeView: NSView {
         // beam (3) + perch post + cushion (3) - 1 so the ground shadow sits on the cushion
         var bottom = 3 + perch + 3 - 1 + Double(dy)
         if slot.front { bottom = max(bottom, 3 + TreeArt.lowPost + 2) }
-        return CGRect(x: slot.x + 1 * s, y: bottom * s,
-                      width: Double(SpriteBook.canvasW) * s, height: Double(SpriteBook.canvasH) * s)
+        let pad = Double(SpriteBook.stickerPad)
+        return CGRect(x: slot.x + (1 - pad) * s, y: (bottom - pad) * s,
+                      width: Double(SpriteBook.stickerW) * s, height: Double(SpriteBook.stickerH) * s)
     }
 
     /// Seconds between animation ticks, so bobbing glides across the whole gap instead of jumping.
@@ -175,9 +178,11 @@ final class CatTreeView: NSView {
         let now = Date()
         for slot in layout.slots {
             guard let e = entries[slot.sessionId], let l = catLayers[slot.sessionId] else { continue }
-            let (look, dy) = catLook(coat: e.cat, agent: e.session.agent.rawValue, state: e.session.state,
+            var (look, dy) = catLook(coat: e.cat, agent: e.session.agent.rawValue, state: e.session.state,
                                      frame: frameNo + abs(slot.sessionId.hashValue % 7),
                                      sinceState: now.timeIntervalSince(e.session.stateSince), still: reduceMotion)
+            look.sticker = true
+            if hovered == slot.sessionId, !reduceMotion { dy += 2 }   // a pointed-at sticker lifts off the wall
             let img = book.image(look)
             if force || (l.contents as! CGImage?) !== img { l.contents = img }
             l.frame = catRect(slot, dy: dy)
@@ -190,6 +195,22 @@ final class CatTreeView: NSView {
     var hasLivelyCats: Bool {
         layout.slots.contains { entries[$0.sessionId].map { $0.session.state != .idle && $0.session.state != .gone } ?? false }
     }
+
+    // MARK: hover
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = hoverArea { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(a); hoverArea = a
+    }
+    private func setHovered(_ id: String?) {
+        guard id != hovered else { return }
+        hovered = id
+        animate(force: true)
+    }
+    override func mouseMoved(with event: NSEvent) { setHovered(cat(at: event)?.id) }
+    override func mouseExited(with event: NSEvent) { setHovered(nil) }
 
     // MARK: input
 

@@ -6,6 +6,10 @@ import CoreGraphics
 final class SpriteBook {
     struct Prop { let at: (Int, Int); let grid: [String] }
     static let canvasW = 28, canvasH = 21
+    /// Extra pixels on every side of a sticker cat: the white die-cut border, and room for its shadow.
+    static let stickerPad = 4
+    static var stickerW: Int { canvasW + 2 * stickerPad }
+    static var stickerH: Int { canvasH + 2 * stickerPad }
 
     private var poses: [String: [String]] = [:]
     private var faces: [String: [String]] = [:]
@@ -45,10 +49,12 @@ final class SpriteBook {
         var overrides: [String] = []   // "S=#7FD0BC" style palette tweaks (screen flicker)
         var grey = false
         var accessory: String? = nil
+        /// A white die-cut border and a hard drop shadow, like a sticker stuck on the wall.
+        var sticker = false
     }
 
     func image(_ l: Look) -> CGImage? {
-        let key = "\(l.coat)|\(l.agent)|\(l.pose)|\(l.face ?? "")|\(l.props.joined(separator: ","))|\(l.propDY)|\(l.overrides.joined(separator: ","))|\(l.grey)|\(l.accessory ?? "")"
+        let key = "\(l.coat)|\(l.agent)|\(l.pose)|\(l.face ?? "")|\(l.props.joined(separator: ","))|\(l.propDY)|\(l.overrides.joined(separator: ","))|\(l.grey)|\(l.accessory ?? "")|\(l.sticker)"
         if let c = cache[key] { return c }
         guard let pose = poses[l.pose] else { return nil }
         var pal = common
@@ -90,7 +96,13 @@ final class SpriteBook {
                 return y << 24 | y << 16 | y << 8 | a
             }
         }
-        let img = Self.makeImage(px, W, H)
+        let img: CGImage?
+        if l.sticker {
+            let (sp, sw, sh) = Self.stickerize(px, W, H, grey: l.grey)
+            img = Self.makeImage(sp, sw, sh)
+        } else {
+            img = Self.makeImage(px, W, H)
+        }
         if cache.count > 600 { cache.removeAll() }
         cache[key] = img
         return img
@@ -106,6 +118,35 @@ final class SpriteBook {
         "shades": ["sit": Prop(at: (7, 4), grid: ["MMMMMMMMM", ".MM...MM."]), "loaf": Prop(at: (2, 12), grid: ["MMMMMMMMM", ".MM...MM."])],
         "scarf": ["sit": Prop(at: (7, 10), grid: ["EEhEEhEEhEE", "..EE......."])],
     ]
+
+    // MARK: sticker
+
+    /// Wraps the sprite in a die-cut sticker: a 2-pixel cream-white border grown from its silhouette
+    /// (rounded, not square), a thin tan rim on the outer edge, and a hard shadow down and to the right.
+    static func stickerize(_ px: [UInt32?], _ w: Int, _ h: Int, grey: Bool) -> ([UInt32?], Int, Int) {
+        let pad = stickerPad, W = w + 2 * pad, H = h + 2 * pad
+        var body = [Bool](repeating: false, count: W * H)
+        for y in 0..<h { for x in 0..<w where (px[y * w + x] ?? 0) & 0xFF > 0 { body[(y + pad) * W + x + pad] = true } }
+        // Grow by 2 with a round kernel (dx² + dy² ≤ 5), so corners come out soft.
+        var border = body
+        for y in 0..<H { for x in 0..<W where body[y * W + x] {
+            for dy in -2...2 { for dx in -2...2 where dx * dx + dy * dy <= 5 {
+                let nx = x + dx, ny = y + dy
+                if nx >= 0, nx < W, ny >= 0, ny < H { border[ny * W + nx] = true }
+            } }
+        } }
+        func inside(_ m: [Bool], _ x: Int, _ y: Int) -> Bool { x >= 0 && x < W && y >= 0 && y < H && m[y * W + x] }
+        let paper = rgba(grey ? "#E9E9E9" : "#FFFDF4"), rim = rgba(grey ? "#A8A8A8" : "#BFA77C"), shade = rgba("rgba(44,27,20,0.55)")
+        var out = [UInt32?](repeating: nil, count: W * H)
+        // Shadow first: the border's shape pushed 2 right and 2 down (image rows grow downward).
+        for y in 0..<H { for x in 0..<W where inside(border, x - 2, y - 2) && !border[y * W + x] { out[y * W + x] = shade } }
+        for y in 0..<H { for x in 0..<W where border[y * W + x] {
+            let edge = !inside(border, x - 1, y) || !inside(border, x + 1, y) || !inside(border, x, y - 1) || !inside(border, x, y + 1)
+            out[y * W + x] = edge ? rim : paper
+        } }
+        for y in 0..<h { for x in 0..<w { if let v = px[y * w + x], v & 0xFF > 0 { out[(y + pad) * W + x + pad] = v } } }
+        return (out, W, H)
+    }
 
     // MARK: pixel helpers
 
