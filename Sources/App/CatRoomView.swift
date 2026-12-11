@@ -142,6 +142,8 @@ final class RoomBackdrop: NSView {
     static let headerH: CGFloat = 38, floorH: CGFloat = 39
     /// Left edge of the cat tree, so wall decorations stay clear of the cats.
     var treeMinX: CGFloat = .greatestFiniteMagnitude { didSet { if oldValue != treeMinX { needsDisplay = true } } }
+    /// Ambient animation clock (2 ticks a second while the room is open). Drives bunting, stars, toys, clock.
+    var tick = 0 { didSet { if oldValue != tick { needsDisplay = true } } }
 
     private func c(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
@@ -189,8 +191,11 @@ final class RoomBackdrop: NSView {
         c(110, 74, 51).setFill(); NSRect(x: 0, y: wallTop - 6, width: W, height: 1).fill()
         var fi = 0
         for x in stride(from: CGFloat(4), to: W / 2 - 4, by: 9) {
-            let col = flags[fi % flags.count]; fi += 1
-            for r in 0..<4 { px(x + CGFloat(r) / 2, top - 4 - CGFloat(r), 5 - CGFloat(r), 1, col) }
+            let col = flags[fi % flags.count]
+            // A breeze runs along the string: each flag lifts a pixel as the ripple passes.
+            let lift: CGFloat = (tick / 2 + fi) % 7 < 2 ? 1 : 0
+            fi += 1
+            for r in 0..<4 { px(x + CGFloat(r) / 2, top - 4 - CGFloat(r) + lift, 5 - CGFloat(r), 1, col) }
         }
 
         // Wall space between the skirting board and the bunting. Everything on the wall is placed inside
@@ -206,17 +211,51 @@ final class RoomBackdrop: NSView {
             px(wx - 2, wy - 2, ww + 4, wh + 4, c(110, 76, 56))
             px(wx, wy, ww, wh, c(62, 92, 112))
             px(wx, wy, ww, wh / 2, c(77, 117, 125))
-            for (sx, sy) in [(4, 20), (12, 23), (24, 21), (7, 15)] { px(wx + CGFloat(sx), wy + CGFloat(sy), 1, 1, c(252, 236, 180)) }
+            for (k, (sx, sy)) in [(4, 20), (12, 23), (24, 21), (7, 15), (17, 18)].enumerated() where (tick / 3 + k * 2) % 6 != 0 {
+                px(wx + CGFloat(sx), wy + CGFloat(sy), 1, 1, c(252, 236, 180))
+            }
+            // Now and then a shooting star crosses the glass.
+            let streak = tick % 56
+            if streak < 4 { px(wx + 27 - CGFloat(streak) * 6, wy + 24 - CGFloat(streak) * 4, 3, 1, c(255, 246, 214)) }
             px(wx + 19, wy + 15, 5, 5, c(253, 229, 156)); px(wx + 22, wy + 17, 2, 3, c(62, 92, 112))
             px(wx + ww / 2 - 1, wy, 2, wh, c(208, 176, 122)); px(wx, wy + wh / 2 - 1, ww, 2, c(208, 176, 122))
             px(wx - 4, wy - 3, ww + 8, 2, c(208, 176, 122))
             // Little plant on the sill.
-            sprite(wx + 2, wy - 1, [".#.#.", "#####", ".###.", ".ooo.", ".ooo."], ["#": c(103, 150, 98), "o": c(196, 104, 70)])
+            let sway = (tick / 4) % 2 == 0
+            sprite(wx + 2, wy - 1, sway ? [".#.#.", "#####", ".###.", ".ooo.", ".ooo."] : ["#.#..", "#####", ".###.", ".ooo.", ".ooo."],
+                   ["#": c(103, 150, 98), "o": c(196, 104, 70)])
+
+            // Window light drifting down onto the room: a few dust motes.
+            for k in 0..<4 {
+                let t = CGFloat(tick) * 0.3 + CGFloat(k) * 13
+                let mx = wx + 6 + CGFloat(k) * 6 + sin(t / 3) * 2
+                let my = wy - 4 - t.truncatingRemainder(dividingBy: max(8, wy - wallBottom - 2))
+                if my > wallBottom { px(mx.rounded(), my.rounded(), 1, 1, c(255, 246, 214, 0.85)) }
+            }
+        }
+
+        // A wall clock that shows the real time, between the window and the cats.
+        if room > 66, avail >= 20 {
+            let cx: CGFloat = 54, cy = (wallBottom + avail / 2 + 3).rounded()
+            for dy in -6...6 { for dx in -6...6 {
+                let d = dx * dx + dy * dy
+                if d <= 42 { px(cx + CGFloat(dx), cy + CGFloat(dy), 1, 1, d > 30 ? c(110, 76, 56) : c(246, 236, 210)) }
+            } }
+            for (tx, ty) in [(0, 4), (4, 0), (0, -4), (-4, 0)] { px(cx + CGFloat(tx), cy + CGFloat(ty), 1, 1, c(150, 110, 80)) }
+            let now = Calendar.current.dateComponents([.hour, .minute, .second], from: Date())
+            let sec = Double(now.second ?? 0), min = Double(now.minute ?? 0) + sec / 60, hr = Double((now.hour ?? 0) % 12) + min / 60
+            func hand(_ turns: Double, _ len: CGFloat, _ col: NSColor) {
+                let a = turns * 2 * .pi
+                var t: CGFloat = 0
+                while t <= len { px((cx + CGFloat(sin(a)) * t).rounded(), (cy + CGFloat(cos(a)) * t).rounded(), 1, 1, col); t += 0.5 }
+            }
+            hand(hr / 12, 3, c(70, 50, 40)); hand(min / 60, 4.5, c(70, 50, 40)); hand(sec / 60, 5, c(224, 122, 72))
+            px(cx, cy, 1, 1, c(70, 50, 40))
         }
 
         // Shelf with a pot and a stack of books, a framed paw print above it.
-        if room > 96, avail >= 34 {
-            let sx: CGFloat = 50, sy = (wallBottom + 4 + (avail - 34) / 2).rounded()
+        if room > 120, avail >= 34 {
+            let sx: CGFloat = 70, sy = (wallBottom + 4 + (avail - 34) / 2).rounded()
             px(sx, sy, 34, 2, c(126, 88, 60)); px(sx + 2, sy - 3, 2, 3, c(110, 76, 56)); px(sx + 30, sy - 3, 2, 3, c(110, 76, 56))
             for (i, col) in [c(178, 92, 72), c(92, 124, 150), c(222, 186, 96)].enumerated() {
                 px(sx + 3 + CGFloat(i) * 3, sy + 2, 3, 10 - CGFloat(i), col)
@@ -238,11 +277,14 @@ final class RoomBackdrop: NSView {
 
         // Yarn ball with a loose strand.
         let yarn: [Character: NSColor] = ["#": c(214, 96, 110), "+": c(240, 150, 158), "-": c(170, 66, 84)]
-        sprite(8, 8, [".###.", "#+#-#", "#-+#+", "+#-#-", ".#+#."], yarn)
-        for (i, dy) in [0, 1, 1, 2, 2, 1, 1, 0, 0, 1].enumerated() { px(13 + CGFloat(i), 8 + CGFloat(dy) * 0.5, 1, 0.5, c(214, 96, 110)) }
-        // Toy mouse with a tail.
-        sprite(26, 8, ["..##...", ".#####.", "#######", ".o..o.."], ["#": c(150, 150, 160), "o": c(90, 90, 100)])
-        px(24, 9, 2, 0.5, c(214, 96, 110)); px(33, 11, 1, 1, c(240, 150, 158))
+        // It rolls a little way and back, trailing its strand.
+        let roll = CGFloat([0, 1, 2, 3, 4, 4, 3, 2, 1, 0][(tick / 3) % 10])
+        sprite(8 + roll, 8, [".###.", "#+#-#", "#-+#+", "+#-#-", ".#+#."], yarn)
+        for (i, dy) in [0, 1, 1, 2, 2, 1, 1, 0, 0, 1].enumerated() { px(13 + roll + CGFloat(i), 8 + CGFloat(dy) * 0.5, 1, 0.5, c(214, 96, 110)) }
+        // Toy mouse with a tail that flicks, scurrying about.
+        let mouseX = 26 + CGFloat([0, 1, 2, 3, 4, 4, 3, 2][(tick / 2) % 8])
+        sprite(mouseX, 8, ["..##...", ".#####.", "#######", ".o..o.."], ["#": c(150, 150, 160), "o": c(90, 90, 100)])
+        px(mouseX - 2, 9, 2, 0.5, c(214, 96, 110)); px(mouseX + 7, tick % 4 < 2 ? 11 : 10, 1, 1, c(240, 150, 158))
         // Fish toy and a bell ball, if there's room.
         if rugW > 60 {
             sprite(40, 8, ["..#..#", ".####.", "#o####", ".####.", "..#..#"], ["#": c(122, 152, 186), "o": c(40, 48, 60)])
@@ -273,6 +315,7 @@ final class CatRoomView: NSView {
     var onHide: (() -> Void)?
     var onHideCompletely: (() -> Void)?
     private var pendingHide: DispatchWorkItem?
+    private var ambient: Timer?
     private var treeSize = NSSize.zero
     private var expanded = false
 
@@ -312,6 +355,7 @@ final class CatRoomView: NSView {
         self.expanded = expanded; self.treeSize = treeSize
         backdrop.isHidden = !expanded
         rope.expanded = expanded; rope.attention = attention > 0
+        setAmbient(expanded && !tree.reduceMotion)
         subtitle.stringValue = count == 0 ? "ALL RESTING" : "\(count) SESSION\(count == 1 ? "" : "S")"
         review.title = attention > 0 ? "Review ↗" : "Dashboard ↗"
         // The room hugs its cats: room on the left for the toys, the tree on the right.
@@ -320,6 +364,21 @@ final class CatRoomView: NSView {
         needsLayout = true
         return size
     }
+
+    /// The room's small life (bunting, stars, toys, clock) ticks twice a second, only while it is open.
+    private func setAmbient(_ on: Bool) {
+        guard on != (ambient != nil) else { return }
+        if on {
+            let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+                guard let self, self.window?.isVisible == true else { return }
+                self.backdrop.tick &+= 1
+            }
+            RunLoop.main.add(t, forMode: .common)
+            ambient = t
+        } else { ambient?.invalidate(); ambient = nil }
+    }
+    /// For the preview render: freeze the ambient clock at a chosen moment.
+    func setAmbientTick(_ t: Int) { backdrop.tick = t }
 
     override func layout() {
         super.layout()

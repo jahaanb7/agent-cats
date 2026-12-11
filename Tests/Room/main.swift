@@ -65,6 +65,7 @@ for button in buttons(room) {
     if let action = button.action { _ = app.sendAction(action, to: button.target, from: button) }
 }
 assert(openedDashboard && hidRoom, "Review and tuck controls reach their actions")
+room.setAmbientTick(Int(ProcessInfo.processInfo.environment["TICK"] ?? "") ?? 0)
 if let bitmap = room.bitmapImageRepForCachingDisplay(in: room.bounds) {
     room.cacheDisplay(in: room.bounds, to: bitmap)
     if let data = bitmap.representation(using: .png, properties: [:]) {
