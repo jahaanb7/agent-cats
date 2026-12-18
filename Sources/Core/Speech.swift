@@ -159,7 +159,7 @@ public struct Speech: Equatable, Sendable {
             let w = Summary.working(s)
             return Speech(mood: .status, headline: s.state == .working ? "Working on it" : "Thinking it over",
                           text: w.text, choices: [], textReply: .queue,
-                          placeholder: "Queue a message for later…", token: token, detail: w.detail)
+                          placeholder: "Queue a message for later…", token: token, detail: w.detail, points: w.points)
 
         case .idle:
             return Speech(mood: .status, headline: "Napping", text: s.lastMessage.map { Summary.firstSentence($0) } ?? "Nothing to do right now.",
@@ -189,13 +189,20 @@ public struct Speech: Equatable, Sendable {
     /// Swapped in tests so Speech stays pure.
     nonisolated(unsafe) static var fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
 
-    /// "I want to run the tests." → "I’m going to run the tests." — the same sentence, underway.
+    /// "I want to run the tests." → "I\u{2019}m going to run the tests." (kept for callers that want the future tense)
     static func ongoing(_ ask: String) -> String {
         for p in ["I want to ", "I want "] where ask.hasPrefix(p) {
             let rest = ask.dropFirst(p.count)
             return "I\u{2019}m going to " + rest
         }
         return ask
+    }
+
+    /// "I want to run the tests." → "I\u{2019}m running the tests." — the same sentence, underway.
+    static func underway(_ ask: String) -> String {
+        let p = Summary.progressive(ask)
+        if p.isEmpty { return ask }
+        return p.hasPrefix("working on: ") ? ongoing(ask) : "I\u{2019}m " + p + "."
     }
 
     /// Offer one-tap Yes/No when the agent ended on a question.

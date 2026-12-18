@@ -52,7 +52,7 @@ public final class SessionStore {
         // While Agent Cats holds a permission request, other tool traffic in the same session (parallel
         // tool calls, subagents) must not knock the cat out of "asking": that would drop your Allow.
         let pinned = s.awaitingApproval && s.state == .permission &&
-            [.toolStart, .toolEnd, .toolFailed, .question, .permission].contains(e.kind)
+            ([.toolStart, .toolEnd, .toolFailed, .question, .permission].contains(e.kind) || (e.kind == .prompt && e.injected))
         var next = s.state
         if drivesState && !pinned {
             switch e.kind {
@@ -236,6 +236,22 @@ public final class CatRoster {
            let m = try? JSONDecoder().decode([String: String].self, from: d) { byProject = m } else { byProject = [:] }
     }
 
+    /// A live session keeps its cat for as long as it lives, whatever order the room lists it in.
+    private var live: [String: String] = [:]
+
+    /// Cats for all of these sessions at once. Sessions that already have one keep it first, so a
+    /// cat jumping to the front (it needs you) can't swap names with another cat from the same folder.
+    public func assign(_ sessions: [Session]) -> [String: String] {
+        var taken = Set<String>(), out: [String: String] = [:]
+        for s in sessions { if let c = live[s.id], !taken.contains(c) { out[s.id] = c; taken.insert(c) } }
+        for s in sessions where out[s.id] == nil {
+            let c = cat(for: s, taken: taken)
+            live[s.id] = c; out[s.id] = c; taken.insert(c)
+        }
+        live = live.filter { id, _ in sessions.contains { $0.id == id } }
+        return out
+    }
+
     public func cat(for session: Session, taken: Set<String>) -> String {
         let key = session.cwd.isEmpty ? session.id : session.cwd
         if let c = byProject[key], !taken.contains(c) { return c }
@@ -255,6 +271,7 @@ public final class CatRoster {
     /// Lets the user pick which cat a project gets (kept across runs).
     public func setCat(_ cat: String, for session: Session) {
         guard Self.names.contains(cat) else { return }
+        live[session.id] = cat
         byProject[session.cwd.isEmpty ? session.id : session.cwd] = cat
         save()
     }

@@ -73,7 +73,11 @@ public enum Summary {
 
     /// A short gist of a shell command when there is no description: "run git push", "delete build/".
     static func commandGist(_ command: String) -> String {
-        let first = command.components(separatedBy: CharacterSet(charactersIn: "\n;&|")).first ?? command
+        // "cd /some/folder && make test" is about make, not the cd; skip setup steps in front.
+        let setup = ["cd ", "export ", "set ", "source ", "unset ", "pushd ", "umask ", "ulimit "]
+        let segments = command.components(separatedBy: CharacterSet(charactersIn: "\n;&|"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let first = segments.first { seg in !setup.contains { seg.hasPrefix($0) } } ?? segments.first ?? command
         let words = first.split(separator: " ").map(String.init).filter { !$0.contains("=") || $0.hasPrefix("-") }
         guard let head = words.first else { return "run a shell command" }
         let prog = (head as NSString).lastPathComponent
@@ -87,6 +91,15 @@ public enum Summary {
         case "git", "npm", "pnpm", "yarn", "bun", "cargo", "go", "swift", "make", "docker", "kubectl", "gh", "brew", "pip", "uv":
             let sub = rest.first(where: { !$0.hasPrefix("-") }).map { " " + $0 } ?? ""
             return "run \(prog)\(sub)"
+        case _ where prog.hasPrefix("python") || ["node", "ruby", "perl", "deno", "bun"].contains(prog):
+            let lang = prog.hasPrefix("python") ? "Python" : prog == "node" ? "Node" : prog.capitalized
+            let args = rest.filter { !$0.hasPrefix("<") }
+            if let m = args.firstIndex(of: "-m"), args.indices.contains(m + 1) { return "run \(lang) module \(args[m + 1])" }
+            if let script = args.first(where: { !$0.hasPrefix("-") }) { return "run " + clip((script as NSString).lastPathComponent, 40) }
+            return "run a \(lang) script"
+        case "bash", "sh", "zsh":
+            if let script = rest.first(where: { !$0.hasPrefix("-") && !$0.hasPrefix("<") }) { return "run " + clip((script as NSString).lastPathComponent, 40) }
+            return "run a shell script"
         default:
             return "run " + clip(prog + (rest.first.map { " " + $0 } ?? ""), 40)
         }
@@ -210,6 +223,7 @@ public struct WorkTask: Sendable, Equatable {
     public var endedAt: Date?
     public var files: [String] = []      // changed files (basenames), first-touched order
     public var steps: [String] = []      // what it did, one sentence each ("I want to run the tests." → "run the tests")
+    public var live: [String] = []       // every recent tool call in plain words ("running the tests"), newest last
     public var commands = 0
     public var searches = 0
     public var reads = 0
@@ -249,6 +263,7 @@ public struct WorkTask: Sendable, Equatable {
         case "Task", "Agent": if let a = ask { addStep(a) }
         default: break
         }
+        if let a = ask { addLive(Summary.progressive(a)) }
     }
 
     /// Paths a tool call changes: file_path / notebook_path, or the files named in a Codex patch.
@@ -264,6 +279,12 @@ public struct WorkTask: Sendable, Equatable {
         }
     }
 
+    private mutating func addLive(_ phrase: String) {
+        guard !phrase.isEmpty, live.last != phrase else { return }
+        live.append(phrase)
+        if live.count > 8 { live.removeFirst(live.count - 8) }
+    }
+
     private mutating func addStep(_ ask: String) {
         var s = ask
         for p in ["I want to ", "I want "] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)) }
@@ -272,4 +293,43 @@ public struct WorkTask: Sendable, Equatable {
         steps.append(s)
         if steps.count > 12 { steps.removeFirst(steps.count - 12) }
     }
+}
+
+extension Summary {
+    static let gerunds: [String: String] = [
+        "run": "running", "read": "reading", "edit": "editing", "write": "writing", "search": "searching",
+        "look": "looking", "open": "opening", "start": "starting", "update": "updating", "apply": "applying",
+        "stop": "stopping", "delete": "deleting", "move": "moving", "copy": "copying", "create": "creating",
+        "use": "using", "install": "installing", "check": "checking", "fetch": "fetching", "build": "building",
+        "test": "testing", "list": "listing", "find": "finding", "make": "making", "commit": "committing",
+        "push": "pushing", "pull": "pulling", "deploy": "deploying", "download": "downloading", "clone": "cloning",
+        "show": "showing", "print": "printing", "add": "adding", "remove": "removing", "compile": "compiling",
+        "render": "rendering", "launch": "launching", "restart": "restarting", "kill": "stopping", "rename": "renaming",
+        "inspect": "inspecting", "save": "saving", "send": "sending", "take": "taking", "try": "trying", "ask": "asking",
+    ]
+
+    /// "I want to run the tests." → "running the tests" (what it is doing right now, no "I").
+    public static func progressive(_ ask: String) -> String {
+        var s = ask.trimmingCharacters(in: .whitespaces)
+        for p in ["I want to ", "I want "] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)); break }
+        if s.hasSuffix(".") { s.removeLast() }
+        guard let first = s.split(separator: " ").first else { return "" }
+        let rest = s.dropFirst(first.count)
+        let verb = first.lowercased()
+        if let g = gerunds[verb] { return g + rest }
+        // Any other plain verb gets "-ing" by the usual spelling rules; anything else is left as it was.
+        guard verb.count >= 2, verb.allSatisfy({ $0.isLetter }) else { return "working on: " + s }
+        let vowels = Set("aeiou")
+        let chars = Array(verb)
+        var g: String
+        if verb.hasSuffix("ie") { g = String(verb.dropLast(2)) + "ying" }
+        else if verb.hasSuffix("e"), !verb.hasSuffix("ee"), !verb.hasSuffix("ye"), !verb.hasSuffix("oe") { g = String(verb.dropLast()) + "ing" }
+        else if chars.count >= 3, !vowels.contains(chars[chars.count - 3]), vowels.contains(chars[chars.count - 2]),
+                !vowels.contains(chars[chars.count - 1]), !"wxy".contains(chars[chars.count - 1]),
+                chars.filter({ vowels.contains($0) }).count == 1 {
+            g = verb + String(chars[chars.count - 1]) + "ing"   // one-syllable "plot" → "plotting"
+        } else { g = verb + "ing" }
+        return g + rest
+    }
+
 }

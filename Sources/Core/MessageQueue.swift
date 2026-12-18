@@ -69,21 +69,37 @@ public struct MessageQueue: Sendable {
 }
 
 extension Summary {
-    /// What a busy cat says when you click it: the request it's on and what it's doing now,
-    /// with a tally of the work so far as the small print.
-    public static func working(_ s: Session) -> (text: String, detail: String?) {
+    /// What a busy cat says when you click it: the request it's on, what it's doing right now, and
+    /// a few of its latest steps, so you can see where it is without opening the terminal.
+    public static func working(_ s: Session, now: Date = Date()) -> (text: String, detail: String?, points: [String]) {
         let task = s.tasks.last.flatMap { $0.endedAt == nil ? $0 : nil }
         var parts: [String] = []
         if let g = task?.gist, !g.isEmpty {
             parts.append("Working on \u{201C}\(g)\u{201D}.")
         }
         if s.state == .working, let ask = s.ask {
-            parts.append(Speech.ongoing(ask))
+            parts.append(Speech.underway(ask))
         } else if s.state == .thinking {
             parts.append(task == nil ? "Thinking it over." : "Thinking about the next step.")
         }
         if parts.isEmpty { parts.append(s.activity.map { "Busy with \(clip($0, 80))." } ?? "On it.") }
+
+        var points: [String] = []
+        if let task {
+            // Newest first, skipping the step it is on right now.
+            var recent = Array(task.live.reversed())
+            if s.state == .working, let ask = s.ask, recent.first == Summary.progressive(ask) { recent.removeFirst() }
+            var seen = Set<String>()
+            let earlier = recent.filter { seen.insert($0).inserted }.prefix(3)
+            if !earlier.isEmpty { points.append("Just before: " + earlier.joined(separator: ", then ")) }
+            if !task.files.isEmpty {
+                let names = task.files.suffix(3).joined(separator: ", ")
+                points.append("Changed " + names + (task.files.count > 3 ? " and \(task.files.count - 3) more" : ""))
+            }
+            let secs = Int(now.timeIntervalSince(task.startedAt))
+            if secs >= 20 { points.append("Busy for " + (secs >= 90 ? "\(secs / 60) min" : "\(secs) sec")) }
+        }
         let tally = task?.tally ?? ""
-        return (parts.joined(separator: " "), tally.isEmpty ? (s.state == .working ? s.activity : nil) : tally)
+        return (parts.joined(separator: " "), tally.isEmpty ? (s.state == .working ? s.activity : nil) : tally, points)
     }
 }

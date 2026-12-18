@@ -86,6 +86,34 @@ final class BubbleController {
         DispatchQueue.global(qos: .utility).async { Attachments.cleanUp() }
         // Content grows or shrinks (status line, "Sent", wrapped buttons): refit once per run loop.
         watch = model.objectWillChange.sink { [weak self] _ in self?.queuePlace() }
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.nagIfIgnored() }
+        t.tolerance = 2
+        RunLoop.main.add(t, forMode: .common)
+        nagTimer = t
+    }
+
+    private var nagTimer: Timer?
+    private var nagged: [String: (token: String, count: Int, at: Date)] = [:]
+
+    /// A cat that has been waiting on you for a while (a permission you haven't answered, a question)
+    /// meows again and speaks up again, up to three times, so a missed first meow doesn't stall the agent.
+    private func nagIfIgnored() {
+        let now = Date()
+        nagged = nagged.filter { entries[$0.key] != nil }
+        for e in entries.values {
+            let s = e.session
+            guard s.state == .permission || (s.state == .question && s.question != nil) else { nagged[s.id] = nil; continue }
+            let token = Speech.token(s)
+            var n = nagged[s.id]
+            if n?.token != token { n = (token, 0, max(s.stateSince, started)) }
+            guard let cur = n, cur.count < 3, now.timeIntervalSince(cur.at) >= 45 else { nagged[s.id] = n; continue }
+            nagged[s.id] = (token, cur.count + 1, now)
+            // Already looking at it, with the keyboard here: nothing to add.
+            if sessionID == s.id, panel.isVisible, panel.isKeyWindow { continue }
+            StartupLog.write("Reminder \(cur.count + 1) for \(s.id.prefix(8)): still waiting on you")
+            env.chime()
+            if sessionID != s.id { spoken[s.id] = nil; considerSpeaking(s); speakNext(); updateWaiting() }
+        }
     }
 
     var isOpen: Bool { sessionID != nil }
@@ -174,6 +202,12 @@ final class BubbleController {
         model.cat = entry.cat
         model.reduceMotion = env.reduceMotion()
         model.speech = speech(for: entry.session)
+        if let sp = model.speech, sp.mood == .permission, !sp.choices.contains(where: { $0.label == "Allow" }) {
+            let t = target(entry.session)
+            StartupLog.write("Permission bubble for \(id.prefix(8)) has no Allow: tty=\(entry.session.tty ?? "none") app=\(t.app ?? "unknown") canType=\(t.ok)")
+        } else if let sp = model.speech, sp.mood == .permission, env.pendingApproval(id) == nil {
+            StartupLog.write("Permission bubble for \(id.prefix(8)) is typing-based: no hook request is being held")
+        }
         // The cat opens what it is pointing you to, once per moment, and only when it spoke up on its own.
         if auto, Opener.autoOpenEnabled, let sp = model.speech, !sp.autoOpen.isEmpty, autoOpened.insert(sp.token).inserted {
             sp.autoOpen.forEach(Opener.open)
@@ -303,7 +337,10 @@ final class BubbleController {
 
     private func refreshOpenBubble() {
         guard let id = sessionID else { return }
-        guard let e = entries[id], env.catRect(id) != nil else { close(dismissed: false); return }
+        guard let e = entries[id], env.catRect(id) != nil else {
+            StartupLog.write("Bubble closed for \(id.prefix(8)): \(entries[id] == nil ? "the cat left" : "the cat is off screen (room tucked or re-laid out)")")
+            close(dismissed: false); return
+        }
         guard let current = model.speech, model.status != .sending else { queuePlace(); return }
         let fresh = speech(for: e.session)
         if fresh.token != current.token {
@@ -393,6 +430,9 @@ final class BubbleController {
             // that needs you, so a permission request never sits behind a status bubble.
             guard let cur = model.speech, !cur.needsAnswer, model.draft.isEmpty, model.attachments.isEmpty, !capturing,
                   model.status != .sending, s.wantsYou else { return }
+            // A bubble you opened by clicking a cat stays yours: another cat finishing a job waits its
+            // turn. Only something that needs an answer (a permission, a question) may cut in.
+            guard auto || s.state == .permission || s.state == .question || s.asksForReply else { return }
             saveDraft()
         }
         open(next, auto: true)

@@ -8,6 +8,8 @@ public final class Monitor {
     public let store = SessionStore()
     let approvals = ApprovalStore()
     var acceptsApprovals = false
+    /// A trail for "why did that cat meow with no Allow?": approvals arriving, released and expiring.
+    public var trace: (String) -> Void = { _ in }
     private(set) var listenerError: String?
     public let roster = CatRoster()
     public let queue = DispatchQueue(label: "agentcats.monitor")
@@ -38,6 +40,7 @@ public final class Monitor {
                     self.ingestHook(obj)
                     if self.acceptsApprovals && ApprovalProtocol.supports(obj) {
                         self.approvals.add(obj, reply: reply)
+                        self.trace("Hook asked for approval: \((obj["tool_name"] as? String) ?? "?") in \(((obj["session_id"] as? String) ?? "").prefix(8)) (\(self.approvals.requests.count) waiting)")
                         if let sid = obj["session_id"] as? String { self.syncApproval(sid) }
                         self.onChange?()
                     } else { reply.complete([:]) }
@@ -73,6 +76,9 @@ public final class Monitor {
         // that used to drop the request and leave you answering in the terminal.
         var released = false
         switch e.kind {
+        case .prompt where e.injected:
+            // A background job or helper woke the agent. The dialog you were asked is still on screen.
+            break
         case .turnEnd, .sessionEnd, .prompt:
             released = approvals.requests.contains { $0.sessionID == e.sessionId }
             approvals.cancel(session: e.sessionId)
@@ -82,6 +88,11 @@ public final class Monitor {
                 approvals.cancel(session: e.sessionId, key: key); released = true
             }
         default: break
+        }
+        if released { trace("Waiting approval released in \(e.sessionId.prefix(8)) by \(e.kind.rawValue): the terminal shows its own prompt") }
+        // A permission notice with nothing waiting here: the cat can only type Allow, not answer the hook.
+        if e.kind == .permission, e.toolName == nil, !approvals.requests.contains(where: { $0.sessionID == e.sessionId }) {
+            trace("Permission notice for \(e.sessionId.prefix(8)) but no approval request is held (hook not sent, expired or released)")
         }
         hookEventsReceived += 1
         if let pid = e.pid, let ph = placeholderFor[pid], ph != e.sessionId {
@@ -275,6 +286,7 @@ public final class Monitor {
         let approvalsChanged = approvals.sweep()
         if approvalsChanged {
             // Timed out or the hook went away (answered in the terminal): the cat stops holding it.
+            trace("Approval request stopped waiting (timed out, or answered in the terminal)")
             for sid in before { syncApproval(sid) }
         }
         let changed = store.tick { s in
@@ -287,11 +299,10 @@ public final class Monitor {
 
     /// Ordered sessions with their assigned cat names.
     public func snapshot() -> [(session: Session, cat: String)] {
-        var taken = Set<String>()
         // Hide stubs: transcripts with no folder and no process (e.g. a file holding only a cost record).
-        return store.ordered.filter { !$0.cwd.isEmpty || $0.pid != nil }.map { s in
-            let c = roster.cat(for: s, taken: taken); taken.insert(c); return (s, c)
-        }
+        let shown = store.ordered.filter { !$0.cwd.isEmpty || $0.pid != nil }
+        let cats = roster.assign(shown)
+        return shown.map { ($0, cats[$0.id] ?? "") }
     }
 }
 

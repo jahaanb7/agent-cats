@@ -437,6 +437,18 @@ enum SelfTest {
             m.ingestHook(["_agent": "claude", "hook_event_name": "PostToolUse", "session_id": "P1", "tool_name": "Bash",
                           "tool_input": ["command": "make deploy", "description": "Deploy the site"]])
             check(!r2.pending && m.approvals.requests.isEmpty && !m.store.sessions["P1"]!.awaitingApproval, "matching tool end releases the request")
+
+            // A background job waking the agent mid-question must not drop the Allow.
+            let r3 = HookReply()
+            m.ingestHook(req); m.approvals.add(req, reply: r3); m.syncApproval("P1")
+            m.ingestHook(["_agent": "claude", "hook_event_name": "UserPromptSubmit", "session_id": "P1",
+                          "prompt": "<task-notification>build finished</task-notification>"])
+            check(r3.pending && m.approvals.requests.count == 1, "an injected wake-up keeps the waiting approval")
+            let kept = m.store.sessions["P1"]!
+            check(kept.state == .permission && kept.awaitingApproval, "the cat is still asking after a wake-up (got \(kept.state))")
+            check(Speech.make(kept, hookPending: true).choices.contains { $0.label == "Allow" }, "Allow is still offered after a wake-up")
+            m.ingestHook(["_agent": "claude", "hook_event_name": "UserPromptSubmit", "session_id": "P1", "prompt": "never mind"])
+            check(!r3.pending && m.approvals.requests.isEmpty, "a prompt you typed releases it")
         }
     }
 
@@ -478,7 +490,7 @@ enum SelfTest {
         task.files = ["Checkout.tsx", "cart.ts"]; task.commands = 3
         s.tasks = [task]
         var sp = Speech.make(s, hookPending: false)
-        check(sp.text == "Working on \u{201C}build the new checkout page and make it fast\u{201D}. I\u{2019}m going to run the test suite.",
+        check(sp.text == "Working on \u{201C}build the new checkout page and make it fast\u{201D}. I\u{2019}m running the test suite.",
               "working summary: request and current step (got \(sp.text))")
         check(sp.detail == "changed 2 files · ran 3 commands", "working tally as small print (got \(sp.detail ?? "nil"))")
         check(sp.headline == "Working on it" && sp.textReply == .queue, "working bubble queues what you type")
@@ -488,6 +500,28 @@ enum SelfTest {
         check(Speech.make(err, hookPending: false).textReply == .keys(prefix: []), "an error still takes a typed reply")
         s.state = .thinking
         check(Speech.make(s, hookPending: false).text.hasSuffix("Thinking about the next step."), "thinking summary")
+        // Click-for-status: what it's on now, what it just did, files, plain words.
+        var live = WorkTask(prompt: "fix the login bug", startedAt: Date().addingTimeInterval(-130))
+        live.record(tool: "Read", files: [], ask: "I want to read Login.swift.")
+        live.record(tool: "Edit", files: ["/x/Login.swift"], ask: "I want to edit Login.swift.")
+        live.record(tool: "Bash", files: [], ask: "I want to run the tests.")
+        var ls = Session(id: "Q2", agent: .claude, at: Date())
+        ls.state = .working; ls.ask = "I want to run the tests."; ls.tasks = [live]
+        let w = Speech.make(ls, hookPending: false)
+        check(w.text.hasSuffix("I\u{2019}m running the tests."), "working text is present tense (got \(w.text))")
+        check(w.points.first == "Just before: editing Login.swift, then reading Login.swift", "recent steps listed (got \(w.points))")
+        check(w.points.contains("Changed Login.swift") && w.points.contains { $0.hasPrefix("Busy for") }, "files and time shown (got \(w.points))")
+        check(Summary.commandGist("python3 - <<'EOF'\nprint(1)\nEOF") == "run a Python script", "python heredoc is a script, not 'python3 -'")
+        let roster = CatRoster(file: nil)
+        var ra = Session(id: "RA", agent: .claude, at: Date()); ra.cwd = "/x/same"
+        var rb = Session(id: "RB", agent: .claude, at: Date()); rb.cwd = "/x/same"
+        let first = roster.assign([ra, rb]), flipped = roster.assign([rb, ra])
+        check(first["RA"] != first["RB"] && flipped == first, "two cats from one folder keep their names when the order flips (\(first) vs \(flipped))")
+        check(Summary.commandGist("cd /private/tmp/some/long/folder && swift build -c release") == "run swift build", "setup steps skipped (got \(Summary.commandGist("cd /private/tmp/some/long/folder && swift build -c release")))")
+        check(Summary.commandGist("python3 build.py --fast") == "run build.py", "python script named")
+        check(Summary.progressive("I want to look for files matching \u{201C}x\u{201D}.") == "looking for files matching \u{201C}x\u{201D}", "progressive wording")
+        check(Summary.progressive("I want to say hello.") == "saying hello" && Summary.progressive("I want to plot the data.") == "plotting the data"
+              && Summary.progressive("I want to tweak it.") == "tweaking it", "progressive wording: any verb")
         s.tasks = []; s.state = .working; s.ask = nil
         sp = Speech.make(s, hookPending: false)
         check(sp.text == "Busy with Bash npm test." && sp.detail == "Bash npm test", "working without a task falls back to the activity (got \(sp.text))")

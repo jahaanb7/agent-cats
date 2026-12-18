@@ -159,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         monitor.acceptsApprovals = true
+        monitor.trace = { StartupLog.write($0) }
         dashboard.willShow = { [weak self] in
             guard let self else { return }
             self.dashboard.model.entries = self.entries
@@ -264,7 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let s = e.session
             return [s.id, e.cat, s.state.rawValue, "\(s.stateSince.timeIntervalSince1970)", s.activity ?? "", s.ask ?? "",
                     s.lastMessage ?? "", s.question?.text ?? "", "\(s.question?.options.count ?? 0)", s.cwd,
-                    "\(s.pid ?? 0)", s.tty ?? "", "\(s.awaitingApproval)"].joined(separator: "\u{1}")
+                    "\(s.pid ?? 0)", s.tty ?? "", "\(s.awaitingApproval)",
+                    "\(s.tasks.last?.live.count ?? 0)|\(s.tasks.last?.live.last ?? "")|\(s.tasks.last?.files.count ?? 0)"].joined(separator: "\u{1}")
         } + dashboard.model.approvals.map(\.id) + ["\(preferredScale)", "\(NSScreen.screens.first?.visibleFrame.width ?? 0)"]
         if drawn == lastDrawn { return }
         lastDrawn = drawn
